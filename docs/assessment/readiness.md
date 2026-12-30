@@ -62,7 +62,10 @@ the concrete affected senders and all blocker remediation are reviewed. TrustHea
 DNS from this assessment.
 
 In Rollout, you can copy the proposed DNS name and value and any exact sender remediation records
-shown for a source. Review the records before publishing them in your DNS.
+shown for a source. Exact sender records are limited to DKIM TXT records supported by stored domain
+evidence. A verified platform may provide a link to its authentication guidance, but Rollout does not
+provide an exact SPF include from the platform catalogue. Obtain the right SPF configuration from the
+sender owner and review any records before publishing them in your DNS.
 
 The guided DMARC record editor in Rollout and the domain's **Records** view previews a TXT value
 without publishing it. It starts from the observed record, or from `p=none` when none is loaded,
