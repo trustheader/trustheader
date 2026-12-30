@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.3.1](https://github.com/trustheader/trustheader/compare/v1.3.0...v1.3.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* align policy discovery and reporting record selection ([#420](https://github.com/trustheader/trustheader/issues/420)) ([db19ece](https://github.com/trustheader/trustheader/commit/db19ece079ac80023412662cc9ee8b15fcaf10f8))
+* distinguish platform guidance from verified DNS instructions ([#418](https://github.com/trustheader/trustheader/issues/418)) ([c93eb39](https://github.com/trustheader/trustheader/commit/c93eb39caf70e3c8ce280b4123247c87b0337be5))
+* link form feedback and account for programmatic report routes ([#424](https://github.com/trustheader/trustheader/issues/424)) ([e56fdde](https://github.com/trustheader/trustheader/commit/e56fddea139524fe2b16e2fb92f54baa3dc0a86e))
+* read IMAP replies on demand during delivery ([#419](https://github.com/trustheader/trustheader/issues/419)) ([2e1f48a](https://github.com/trustheader/trustheader/commit/2e1f48a2f434a72cbb1e7ba17ad7b4043ad872a4))
+* retire singleton writes and exclude unknown alignment from failure rates ([#423](https://github.com/trustheader/trustheader/issues/423)) ([3d83061](https://github.com/trustheader/trustheader/commit/3d83061b2185fcfaba9db22fab7c84a5808ebfa6))
+
+
+### Refactoring
+
+* retire unused cleanup and reporting paths and ingest wrappers ([#421](https://github.com/trustheader/trustheader/issues/421)) ([0b8f22e](https://github.com/trustheader/trustheader/commit/0b8f22ea9ca8c5d2f2adba83e77c7ba2f0024d21))
+
+
+### Documentation
+
+* refresh documentation for changes since 0e8740d739a7 ([#422](https://github.com/trustheader/trustheader/issues/422)) ([270dad2](https://github.com/trustheader/trustheader/commit/270dad290336ac5bca6578108a6eb21b38fb6bf5))
+* refresh documentation for changes since 3a8c080ea8a0 ([#406](https://github.com/trustheader/trustheader/issues/406)) ([0e8740d](https://github.com/trustheader/trustheader/commit/0e8740d739a7c8913732107b0fba902f804857a5))
+
+
+### Miscellaneous
+
+* **deps:** update dependency rknightion/.github to v1.70.1 ([#408](https://github.com/trustheader/trustheader/issues/408)) ([d80099f](https://github.com/trustheader/trustheader/commit/d80099fa22d0f5b60ba90ab6aeda64fb00190263))
+
 ## [1.3.0](https://github.com/trustheader/trustheader/compare/v1.2.5...v1.3.0) (2026-12-29)
 
 
