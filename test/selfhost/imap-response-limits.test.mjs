@@ -1,5 +1,5 @@
-import { EventEmitter } from "node:events";
 import net from "node:net";
+import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IntakeCheckpointStore } from "../../deploy/compose/intake/checkpoint.mjs";
 import {
@@ -9,17 +9,16 @@ import {
   pollMailboxOnce,
 } from "../../deploy/compose/intake/imap.mjs";
 
-class MemoryImapSocket extends EventEmitter {
-  destroyed = false;
+class MemoryImapSocket extends Readable {
   commands = [];
 
   constructor(replies) {
-    super();
+    super({ highWaterMark: 64, read() {} });
     this.replies = replies;
   }
 
   setTimeout() {
-    queueMicrotask(() => this.emit("data", Buffer.from("* PREAUTH ready\r\n")));
+    queueMicrotask(() => this.push(Buffer.from("* PREAUTH ready\r\n")));
   }
 
   write(line, callback) {
@@ -34,14 +33,11 @@ class MemoryImapSocket extends EventEmitter {
     }
     const bytes = Buffer.from(`${reply ?? ""}${tag} OK done\r\n`);
     callback();
-    this.emit("data", bytes.subarray(0, -1));
-    queueMicrotask(() => {
-      if (!this.destroyed) this.emit("data", bytes.subarray(-1));
+    const split = command.includes("BODY.PEEK") ? bytes.indexOf("\r\n") + 3 : bytes.length - 1;
+    this.push(bytes.subarray(0, split));
+    setImmediate(() => {
+      if (!this.destroyed) this.push(bytes.subarray(split));
     });
-  }
-
-  destroy() {
-    this.destroyed = true;
   }
 }
 
@@ -125,6 +121,28 @@ describe("IMAP response limits", () => {
       expect(checkpointStore.isUidProcessed(mailboxKey, 42, 7)).toBe(false);
       expect(socket.destroyed).toBe(true);
       expect(socket.commands).not.toContain("LOGOUT");
+    });
+  });
+
+  it("applies stream backpressure during delivery and leaves a retry pending", async () => {
+    const socket = useMailbox(bodyReply);
+    await withPoll(async ({ poll, checkpointStore, mailboxKey, fetchImpl }) => {
+      const started = Promise.withResolvers();
+      const delivery = Promise.withResolvers();
+      fetchImpl.mockImplementationOnce(() => {
+        started.resolve();
+        return delivery.promise;
+      });
+      const pending = poll();
+      await started.promise;
+      const update = Buffer.from("* 1 EXISTS\r\n");
+      let writable = true;
+      for (let i = 0; i < 16 && writable; i += 1) writable = socket.push(update);
+      delivery.resolve(new Response(null, { status: 503 }));
+      await expect(pending).resolves.toMatchObject({ accepted: 0, retried: 1 });
+      expect(writable).toBe(false);
+      expect(checkpointStore.getCheckpoint(mailboxKey)).toBeNull();
+      expect(socket.commands.at(-1)).toBe("LOGOUT");
     });
   });
 
