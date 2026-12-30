@@ -50,7 +50,7 @@ function aggregate(
 
 // Renovate bumps this whole string (see renovate.json), so keep it in one piece.
 const sharedWorkflowPin =
-  "rknightion/.github/.github/workflows/ac-evidence.yml@1e8d0545db8143b484dcd2bf2b153211f92e4796 # v1.71.0";
+  "rknightion/.github/.github/workflows/ac-evidence.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0";
 
 describe("CI sensor aggregate", () => {
   it("requires the gate and names the one sensor it does not count", () => {
