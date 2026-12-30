@@ -2,6 +2,7 @@ import { defaultFetch } from "../shared/fetcher";
 import { guardedPublicHttpsFetch, parsePublicHttpsUrl } from "../shared/outbound-url";
 import type { Resolver } from "../shared/resolver";
 
+export const MAX_MTA_STS_AGE_SECONDS = 31_557_600;
 export const MTA_STS_POLICY_FETCH_TIMEOUT_MS = 10_000;
 export const MAX_MTA_STS_POLICY_BODY_BYTES = 65_536;
 
@@ -34,6 +35,23 @@ export async function fetchMtaStsPolicy(
   fetcher: typeof fetch = defaultFetch,
   resolver?: Resolver,
 ): Promise<ParsedMtaStsPolicy | null> {
+  return validPolicy(await readIncumbent(domain, fetcher, resolver));
+}
+
+/** Even an excessive cache lifetime must not let initial publication replace an incumbent. */
+export async function hasReadableIncumbent(
+  domain: string,
+  fetcher: typeof fetch,
+  resolver: Resolver,
+): Promise<boolean> {
+  return (await readIncumbent(domain, fetcher, resolver)) !== null;
+}
+
+async function readIncumbent(
+  domain: string,
+  fetcher: typeof fetch,
+  resolver?: Resolver,
+): Promise<ParsedMtaStsPolicy | null> {
   const normalizedDomain = domain.toLowerCase();
   const policyHost = `mta-sts.${normalizedDomain}`;
   const policyPath = `/.well-known/mta-sts.txt`;
@@ -56,10 +74,7 @@ export async function fetchMtaStsPolicy(
     return null;
   }
   const { response } = fetched;
-  if (
-    response.status !== 200 ||
-    !isAcceptableIncumbentPlainText(response.headers.get("content-type"))
-  ) {
+  if (response.status !== 200 || !isPlainText(response.headers.get("content-type"))) {
     return null;
   }
   let body: string | null;
@@ -68,22 +83,10 @@ export async function fetchMtaStsPolicy(
   } catch {
     return null;
   }
-  return body === null ? null : parseIncumbentMtaStsPolicy(body);
+  return body === null ? null : parseMtaStsPolicySyntax(body);
 }
 
 export function isPlainText(contentType: string | null): boolean {
-  if (contentType === null) return false;
-  const [mediaType, ...parameters] = contentType
-    .split(";")
-    .map((part) => part.trim().toLowerCase());
-  if (mediaType !== "text/plain") return false;
-  const charset = parameters
-    .map((parameter) => /^charset\s*=\s*"?([^"\s]+)"?$/.exec(parameter)?.[1])
-    .find((value) => value !== undefined);
-  return charset === undefined || charset === "utf-8" || charset === "us-ascii";
-}
-
-function isAcceptableIncumbentPlainText(contentType: string | null): boolean {
   if (contentType === null) return false;
   const [mediaType, ...parameters] = contentType.split(";").map((part) => part.trim());
   if (mediaType?.toLowerCase() !== "text/plain") return false;
@@ -183,6 +186,15 @@ async function readNextChunk(
 }
 
 export function parseMtaStsPolicy(body: string): ParsedMtaStsPolicy | null {
+  return validPolicy(parseMtaStsPolicySyntax(body));
+}
+
+function validPolicy(policy: ParsedMtaStsPolicy | null): ParsedMtaStsPolicy | null {
+  return policy && policy.maxAge <= MAX_MTA_STS_AGE_SECONDS ? policy : null;
+}
+
+/** Preserves overlong max_age for assessment diagnostics, not for policy acceptance. */
+export function parseMtaStsPolicySyntax(body: string): ParsedMtaStsPolicy | null {
   // Validate the entire preserved body before splitting, stripping WSP or case folding.
   if (!STS_POLICY_RECORD.test(body)) return null;
   const lines = body.split(/\r?\n/);
@@ -230,8 +242,35 @@ function stripRfcWsp(value: string): string {
   return value.slice(start, end);
 }
 
-function parseIncumbentMtaStsPolicy(body: string): ParsedMtaStsPolicy | null {
-  return parseMtaStsPolicy(body);
+/** RFC 8461 section 3.1 specifies a literal prefix for multiple TXT answers only. */
+export function discoveryCandidates(records: readonly string[]): string[] {
+  return records.filter((record) =>
+    records.length > 1 ? record.startsWith("v=STSv1;") : /^v=STSv1[ \t]*;/u.test(record),
+  );
+}
+
+/** Validate every field, retaining the first id when repeated. */
+export function parseDiscoveryPolicyId(record: string): string | null {
+  const fields = record.split(";");
+  if (!/^v=STSv1[ \t]*$/u.test(fields[0] ?? "")) return null;
+  let policyId: string | null = null;
+  for (let index = 1; index < fields.length; index += 1) {
+    const field = stripRfcWsp(fields[index] ?? "");
+    if (field === "" && index === fields.length - 1) continue;
+    const separator = field.indexOf("=");
+    const name = field.slice(0, separator);
+    const value = field.slice(separator + 1);
+    if (
+      separator <= 0 ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/u.test(name) ||
+      !/^[\x21-\x3A\x3C\x3E-\x7E]+$/u.test(value)
+    )
+      return null;
+    if (name !== "id") continue;
+    if (!/^[A-Za-z0-9]{1,32}$/u.test(value)) return null;
+    policyId ??= value;
+  }
+  return policyId;
 }
 
 export function sameNormalizedMxSet(left: readonly string[], right: readonly string[]): boolean {
