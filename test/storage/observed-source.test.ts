@@ -65,6 +65,51 @@ describe("observed-source persistence", () => {
     );
   });
 
+  it("stores catalogue identities separately from new and existing provider keys", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const source = sourceEnrichment({
+        entity: {
+          key: "catalogue:fictional-mail",
+          name: "Fictional Mail",
+          attribution: "catalogue",
+          weak: false,
+        },
+      });
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run(source.tenantId, "Tenant A", source.observedAt);
+      const run = async (command: ObservedSourceSqlCommand) => {
+        sqlite.prepare(command.sql).run(...(command.params as never[]));
+      };
+      const sink = createObservedSourceEnrichmentSink({
+        run,
+        async batch(commands) {
+          for (const command of commands) await run(command);
+        },
+      });
+      const read = sqlite.prepare(`SELECT provider_key, entity_key FROM source
+        JOIN source_entity_address ON source.tenant_id = source_entity_address.tenant_id
+          AND source.ip = source_entity_address.source_ip
+        WHERE source.tenant_id = ? AND source.ip = ?`);
+      await sink.upsert(source);
+      expect(read.get(source.tenantId, source.ip)).toEqual({
+        provider_key: null,
+        entity_key: "catalogue:fictional-mail",
+      });
+      sqlite
+        .prepare("UPDATE source SET provider_key = ? WHERE tenant_id = ? AND ip = ?")
+        .run("legacy-mail", source.tenantId, source.ip);
+      await sink.upsert(source);
+      expect(read.get(source.tenantId, source.ip)).toEqual({
+        provider_key: "legacy-mail",
+        entity_key: "catalogue:fictional-mail",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("does not overwrite a confirmed PTR with an unconfirmed PTR on lookup-failed", async () => {
     const sqlite = migratedDatabase();
     try {
