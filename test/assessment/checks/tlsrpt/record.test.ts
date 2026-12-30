@@ -1,10 +1,10 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { withWireTxt } from "../../../fixtures/dns/txt";
-import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 import tlsRptRecordCheck, {
   parseTlsRptRecord,
 } from "../../../../src/assessment/checks/tlsrpt/record";
+import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
+import { withWireTxt } from "../../../fixtures/dns/txt";
 
 describe("TLS reporting record", () => {
   it("parses comma-separated mailto and HTTPS destinations", () => {
@@ -39,6 +39,21 @@ describe("TLS reporting record", () => {
   });
 
   describe("TLS reporting record check", () => {
+    const rua = "; rua=mailto:tls@example.test";
+    it.each([
+      [[`v=TLSRPTv1 \t${rua}`], "pass"],
+      [[`v=TLSRPTv1\n${rua}`], "info"],
+      [[` v=TLSRPTv1${rua}`], "info"],
+      [["v=TLSRPTv1"], "fail"],
+      [[`v=TLSRPTv1 ${rua}`, `v=TLSRPTv1${rua}`], "pass"],
+    ] as const)("assesses version boundaries in %j as %s", async (records, status) => {
+      const finding = await tlsRptRecordCheck.check.run({
+        domain: "mail.example.test",
+        resolver: resolverWith(records),
+      });
+      expect(finding.status).toBe(status);
+    });
+
     it("retrieves and assesses a split TXT record", async () => {
       const resolver = withWireTxt(resolverWith([]), "_smtp._tls.mail.example.test", [
         "v=TLSRPTv1; ru",
