@@ -109,13 +109,7 @@ const CALLOUT_SURFACE = {
   none: "",
 };
 
-/**
- * The class string on its own, for the existing sites. They keep their own element, role and aria
- * wiring - which is per-site and correct - and give up only the drifted class string. Converting
- * them to the component below would mean rewriting closing tags at 73 sites with no deployed
- * browser evidence available to catch a mistake, which is not a trade worth making for markup that
- * is already right.
- */
+/** Shared callout styling; each caller supplies its own element and accessibility semantics. */
 export function calloutClass({
   tone = "neutral",
   density = "comfortable",
@@ -131,21 +125,6 @@ export function calloutClass({
   ]
     .filter(Boolean)
     .join(" ");
-}
-
-/** The same thing as an element, for new callers. */
-export function Callout({
-  as: Element = /** @type {React.ElementType} */ ("div"),
-  className = "",
-  children,
-  ...options
-}) {
-  const { tone, density, surface, ...rest } = options;
-  return (
-    <Element className={calloutClass({ tone, density, surface, className })} {...rest}>
-      {children}
-    </Element>
-  );
 }
 
 export function FieldError({

@@ -17,6 +17,18 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
       "Address-level inventory for API clients. The dashboard has one inventory, which lists named sources.",
   },
   {
+    method: "GET",
+    path: "/api/v1/sources/:sourceIp/history",
+    reason:
+      "API clients can audit the decision history of a specific source address. The dashboard does not request this history.",
+  },
+  {
+    method: "GET",
+    path: "/api/v1/reports/:reportId/raw",
+    reason:
+      "Provides the retained original report bytes. The dashboard links to the server-supplied archive downloadHref rather than constructing a route.",
+  },
+  {
     method: "POST",
     path: "/api/v1/domains/:domain/provider-dns",
     reason:

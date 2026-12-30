@@ -5,7 +5,6 @@ import { SenderOnboardingQueue } from "../../src/client/sender-onboarding.jsx";
 import { SourceMutationFeedback } from "../../src/client/source-surface.jsx";
 import {
   decideInBulk,
-  fetchSourceDecisionHistory,
   SourceInventoryRegion,
   updateSenderOnboarding,
   updateSourceDecision,
@@ -94,18 +93,6 @@ describe("source decision client", () => {
       { kind: "source", id: "domain:99", reason: "The server did not report a result" },
       { kind: "address", id: "192.0.2.1", reason: "Connection lost" },
     ]);
-  });
-
-  it("loads newest decision history through default GET semantics", async () => {
-    const history = [{ at: "2026-08-19T12:00:00.000Z" }];
-    const request = vi.fn().mockResolvedValue(response({ history }));
-
-    await expect(fetchSourceDecisionHistory("192.0.2.1", 50, request)).resolves.toEqual(history);
-    expect(request.mock.calls[0][0]).toBe("/api/v1/sources/192.0.2.1/history?limit=50");
-    expect(request.mock.calls[0][1]).toEqual({
-      method: "GET",
-      headers: { accept: "application/json" },
-    });
   });
 
   it("persists an explicit onboarding resolution", async () => {

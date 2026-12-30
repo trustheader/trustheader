@@ -128,16 +128,6 @@ export async function updateSenderOnboarding(sourceIp, resolution, request = def
   );
 }
 
-export async function fetchSourceDecisionHistory(sourceIp, limit = 100, request = defaultFetch) {
-  const parameters = new globalThis.URLSearchParams({ limit: String(limit) });
-  return sourceDecisionRequest(
-    `/api/v1/sources/${encodeURIComponent(sourceIp)}/history?${parameters}`,
-    { method: "GET" },
-    request,
-    "history",
-  );
-}
-
 async function sourceDecisionRequest(path, init, request, key) {
   const response = await request(path, {
     ...init,

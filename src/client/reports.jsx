@@ -2265,15 +2265,6 @@ export function projectAuthenticityViewFromEvidence(current, evidence) {
   };
 }
 
-export function RawDownloadLink({ reportId }) {
-  return (
-    <Button as="a" intent="outline" href={`/api/v1/reports/${String(reportId)}/raw`} download>
-      <DownloadSimpleIcon aria-hidden="true" />
-      Download
-    </Button>
-  );
-}
-
 const reportExplorerClass = "grid gap-6 text-ink max-md:min-w-0 max-md:wrap-anywhere";
 const reportViewRegionClass =
   "px-6 py-5 [&_h2]:text-md [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:text-ink [&_h5]:mt-3 [&_h5]:font-mono [&_h5]:text-xs [&_h5]:font-medium [&_h5]:text-ink-muted [&_p]:mt-1 [&_p]:text-sm [&_p]:text-ink-soft [&_table]:mt-4 [&_table]:w-full [&_table]:border-collapse [&_caption]:sr-only [&_thead]:sticky [&_thead]:top-0 [&_thead]:bg-surface [&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_th]:h-8 [&_th]:px-2 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-ink-muted [&_td]:h-9 [&_td]:px-2 [&_td]:text-sm [&_td]:text-ink [&_ol]:mt-3 [&_ol]:grid [&_ol]:gap-3 [&_ul]:mt-3 [&_ul]:grid [&_ul]:gap-2";

@@ -1,6 +1,5 @@
-import { navigate } from "./routes.js";
 import { Button, Skeleton } from "@m7kni/ui";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { calloutClass } from "./shell-primitives.jsx";
@@ -220,84 +219,6 @@ export function SurfaceError({
         </Button>
       ) : null}
     </section>
-  );
-}
-
-export function DomainSelection({ surface, path, policyDomain = null, state }) {
-  if (state.status === "error") {
-    return <SurfaceError detail={state.detail} onRetry={state.retry} />;
-  }
-  if (state.status !== "ready") {
-    return <SurfaceLoading count={1} label="Loading monitored domains" />;
-  }
-  if (!isDomainList(state.data?.domains)) {
-    return (
-      <SurfaceError detail="The monitored domains response was invalid." onRetry={state.retry} />
-    );
-  }
-  if (state.data.domains.length === 0) {
-    return (
-      <section
-        className="grid min-w-0 gap-2 border-y border-border bg-surface px-6 py-4 text-sm text-ink-soft"
-        role="status"
-      >
-        <h2 className="text-md font-semibold text-ink">No monitored domains yet</h2>
-        <p>Add a monitored domain before viewing {surface.toLowerCase()}.</p>
-        <a
-          className="w-fit font-medium text-ink underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-          href="/domains/new"
-        >
-          Add a domain
-        </a>
-      </section>
-    );
-  }
-  return (
-    <DomainPicker
-      surface={surface}
-      path={path}
-      policyDomain={policyDomain}
-      domains={state.data.domains}
-    />
-  );
-}
-
-export function DomainPicker({ surface, path, policyDomain = null, domains }) {
-  const id = useId();
-  const [selected, setSelected] = useState(policyDomain ?? "");
-  return (
-    <form
-      className="grid min-w-0 gap-2 border-b border-border pb-4 text-sm text-ink-soft"
-      aria-label={`Choose a policy domain for ${surface}`}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (domains.some(({ domain }) => domain === selected))
-          navigate(policyDomainHref(path, selected));
-      }}
-    >
-      <label className="text-xs font-medium text-ink-muted" htmlFor={id}>
-        Policy domain
-      </label>
-      <select
-        id={id}
-        className="h-7 min-h-0 w-full max-w-sm rounded-sm border border-border bg-surface px-2 py-0 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-        value={selected}
-        onChange={(event) => setSelected(event.target.value)}
-      >
-        <option value="" disabled>
-          Choose a monitored domain
-        </option>
-        {domains.map(({ domain }) => (
-          <option key={domain} value={domain}>
-            {domain}
-          </option>
-        ))}
-      </select>
-      <Button className="w-fit" type="submit">
-        View this domain
-      </Button>
-      <p className="m-0">Only domains available to your authenticated tenant are listed here.</p>
-    </form>
   );
 }
 

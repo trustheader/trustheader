@@ -8,7 +8,6 @@ import {
   ReportSurfaceGuidance,
 } from "../../src/client/report-surface.jsx";
 import { SourceDrilldownPage } from "../../src/client/source-surface.jsx";
-import { DomainPicker, DomainSelection } from "../../src/client/surface-shared.jsx";
 import { TlsSurfacePage } from "../../src/client/tls-surface.jsx";
 import ReportsPage, {
   CompactReportBrowser,
@@ -18,7 +17,6 @@ import ReportsPage, {
   loadReportSummary,
   matchesFailureReportPurgeConfirmation,
   projectAuthenticityViewFromEvidence,
-  RawDownloadLink,
   ReportEvidenceDetail,
   ReportIndexCoverage,
   submitReportAuthenticityOverride,
@@ -231,47 +229,6 @@ describe("TrustHeader reports screen", () => {
   it("renders validated report epoch seconds as readable UTC dates", () => {
     expect(epochSecondsLabel(0)).toBe("01 Jan 1970, 00:00 UTC");
     expect(epochSecondsLabel(86_400)).toBe("02 Jan 1970, 00:00 UTC");
-  });
-
-  it("offers every tenant-visible domain in the labelled scope selector", () => {
-    const markup = renderToStaticMarkup(
-      createElement(DomainPicker, {
-        surface: "Reports",
-        path: "/reports",
-        policyDomain: null,
-        domains: [{ domain: "first.example.invalid" }, { domain: "second.example.invalid" }],
-      }),
-    );
-
-    expect(markup).toContain('aria-label="Choose a policy domain for Reports"');
-    expect(markup).toContain("<select");
-    const selectId = markup.match(/<select id="([^"]+)"/u)?.[1];
-    const labelFor = markup.match(/<label[^>]*for="([^"]+)"[^>]*>Policy domain<\/label>/u)?.[1];
-    expect(selectId).toBeDefined();
-    expect(labelFor).toBe(selectId);
-    expect(markup).toContain('value="first.example.invalid"');
-    expect(markup).toContain('value="second.example.invalid"');
-    expect(markup).toContain("first.example.invalid");
-    expect(markup).toContain("second.example.invalid");
-    expect(markup).toContain("<form");
-    expect(markup).toContain('type="submit"');
-    expect(markup).toContain("View this domain");
-    expect(markup).toMatch(/<\/select><button[^>]*type="submit"/u);
-  });
-
-  it("shows the add-domain empty state only when the tenant has no domains", () => {
-    const markup = renderToStaticMarkup(
-      createElement(DomainSelection, {
-        surface: "Assessments",
-        path: "/assessments",
-        policyDomain: null,
-        state: { status: "ready", data: { domains: [] } },
-      }),
-    );
-
-    expect(markup).toContain("No monitored domains yet");
-    expect(markup).toContain('href="/domains/new"');
-    expect(markup).not.toContain("Choose a monitored domain");
   });
 
   it("loads the shared domain selector when TLS reporting has no selected domain", () => {
@@ -727,13 +684,6 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain("No failure reports received");
     expect(markup).not.toContain('data-failure-reports-restricted="true"');
     expect(markup).not.toContain("Failure report details require administrator access");
-  });
-
-  it("builds raw download links from the tenant-scoped report ID route", () => {
-    const markup = renderToStaticMarkup(createElement(RawDownloadLink, { reportId: 12 }));
-
-    expect(markup).toContain('href="/api/v1/reports/12/raw"');
-    expect(markup).not.toContain("raw/dmarc-aggregate");
   });
 
   it("loads receipt evidence through the exact tenant-scoped route and strips private metadata", async () => {

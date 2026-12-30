@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import AssessmentSurface, {
-  AssessmentResults,
+  AssessmentPostureTiles,
 } from "../../../src/features/assessments/assessment-surface.jsx";
 import lookupCountPlugin from "../../../src/assessment/checks/spf/lookup-count";
 import {
@@ -41,7 +41,7 @@ describe("assessment product surface", () => {
         },
       ],
     );
-    const markup = renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    const markup = renderToStaticMarkup(createElement(AssessmentPostureTiles, { detail }));
     expect(markup).toContain("256 IPv4 and ≈1.21 × 10^24 IPv6 addresses statically enumerable");
     expect(markup).toContain(`Exact address counts</summary><code>${observed}</code>`);
   });
@@ -81,7 +81,7 @@ describe("assessment product surface", () => {
         ],
       );
       expect(detail.score.derivedScore).toBe(0);
-      return renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+      return renderToStaticMarkup(createElement(AssessmentPostureTiles, { detail }));
     };
     const markup = render(persisted);
     expect(markup).toContain("DNS lookup budget: 11 / 10 terms");
@@ -146,7 +146,7 @@ describe("assessment product surface", () => {
         },
       ],
     );
-    const markup = renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    const markup = renderToStaticMarkup(createElement(AssessmentPostureTiles, { detail }));
     expect(markup).toContain("DNS lookup budget: 3 / 10 terms");
     expect(markup).toContain("include:outer.test: 3 lookup terms (1 direct + 2 descendants)");
     expect(markup).toContain("include:inner.test: 1 lookup term (1 direct + 0 descendants)");
@@ -181,7 +181,7 @@ describe("assessment product surface", () => {
         },
       ],
     );
-    const markup = renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    const markup = renderToStaticMarkup(createElement(AssessmentPostureTiles, { detail }));
     expect(markup).toContain("include:&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(markup).not.toContain("<script>");
     expect(markup).toContain("whitespace-pre-line");

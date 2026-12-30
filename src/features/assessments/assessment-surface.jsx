@@ -87,7 +87,7 @@ export default function AssessmentSurface({
   );
 }
 
-export function AssessmentScorePanel({ detail, history }) {
+function AssessmentScorePanel({ detail, history }) {
   const comparison = history.find((run) => run.runId === detail.runId);
   const score = detail.score.derivedScore;
   const findings = detail.groups.flatMap((group) => group.findings);
@@ -308,7 +308,7 @@ export function AssessmentHistory({ history }) {
   );
 }
 
-export function AssessmentDetails({ detail }) {
+function AssessmentDetails({ detail }) {
   return (
     <section
       className="border-y border-border bg-surface"
@@ -338,18 +338,6 @@ export function AssessmentDetails({ detail }) {
         </div>
       </details>
     </section>
-  );
-}
-
-// Kept as a compatibility export for callers that render the result block on
-// its own. AssessmentSurface uses the TrustHeader sections above directly.
-export function AssessmentResults({ detail, history = [] }) {
-  return (
-    <>
-      <AssessmentScorePanel detail={detail} history={history} />
-      <AssessmentPostureTiles detail={detail} />
-      <AssessmentDetails detail={detail} />
-    </>
   );
 }
 
