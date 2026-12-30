@@ -1,11 +1,20 @@
 import { Button, StatusWord } from "@m7kni/ui";
 import { ArrowClockwiseIcon, InfoIcon, KeyIcon } from "@phosphor-icons/react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { partitionDkimKeys } from "../features/assessments/selector-visibility.js";
 import { defaultFetch } from "../shared/fetcher.ts";
+import {
+  FieldError,
+  formApiError,
+  FormError,
+  FormValidationError,
+  useFormValidation,
+  validationControlClass,
+} from "./form-validation.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { pageDomain, requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const ageGuidanceCopy = {
@@ -185,7 +194,10 @@ export default function DomainDkimKeysPage({
               request={request}
               selectors={state.data.monitoredSelectors}
               canManage={canManageSelectors}
-              onChange={state.retry}
+              onChange={async (signal) => {
+                const data = await loadDkimKeys(domain, request, signal);
+                if (!signal.aborted) state.setData(data);
+              }}
             />
           ) : null}
           {state.data.hiddenCount > 0 ? (
@@ -204,34 +216,65 @@ export default function DomainDkimKeysPage({
 }
 function MonitoredDkimSelectors({ domain, request, selectors, canManage, onChange }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const mutation = useRef(null);
+  const selectorInput = useRef(null);
+  const hintId = useId();
+  const announce = useStatusAnnouncement();
+  const validation = useFormValidation();
+  useEffect(() => () => mutation.current?.abort(), []);
 
-  async function mutate(method, selector) {
-    const path = dkimKeysHref(pageDomain(domain));
+  async function mutate(method, selector, trigger) {
+    if (mutation.current !== null) return;
+    validation.clear();
     const adding = method === "POST";
+    const fallbackError = "The monitored selector could not be saved.";
+    const path = dkimKeysHref(pageDomain(domain));
+    const controller = new globalThis.AbortController();
+    const { signal } = controller;
+    mutation.current = controller;
     setBusy(true);
-    setError(null);
     try {
-      const fallbackError = "The monitored selector could not be saved.";
-      await requestData(
+      if (adding && selector.trim() === "")
+        throw new FormValidationError("Enter a valid DKIM selector");
+      const response = await request(
         adding ? path : `${path}&selector=${encodeURIComponent(selector)}`,
         adding
           ? {
-              request,
+              signal,
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: { accept: "application/json", "content-type": "application/json" },
               body: JSON.stringify({ selector }),
-              fallbackError,
             }
-          : { request, method: "DELETE", fallbackError },
+          : { signal, method: "DELETE", headers: { accept: "application/json" } },
       );
-      onChange();
+      const body = await response.json().catch(() => null);
+      if (!response.ok || body?.status !== "ok")
+        throw formApiError(response.status, body, fallbackError);
+      const savedSelector = body.data?.selector;
+      if (typeof savedSelector !== "string") throw new Error(fallbackError);
+      if (signal.aborted) return;
+      if (adding) validation.formRef.current?.reset();
+      const input = selectorInput.current;
+      if (input?.ownerDocument.activeElement === trigger) input.focus();
+      announce(`Monitored selector ${savedSelector} ${adding ? "added" : "removed"}.`);
+      await onChange(signal).catch(() => {
+        throw new Error(
+          "Selector updated, but DKIM key history could not refresh. Reload to check it.",
+        );
+      });
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "The monitored selector could not be saved.",
-      );
+      if (signal.aborted) return;
+      // A rejected add request has only one editable field. Remove failures stay form-level.
+      const error =
+        adding && failure instanceof FormValidationError
+          ? new FormValidationError(failure.message, { selector: failure.message })
+          : failure;
+      validation.showError(error, adding ? ["selector"] : [], fallbackError);
     } finally {
-      setBusy(false);
+      if (!signal.aborted) {
+        mutation.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -240,39 +283,52 @@ function MonitoredDkimSelectors({ domain, request, selectors, canManage, onChang
       <h2 id="monitored-dkim-heading" className="text-sm font-semibold">
         Monitored DKIM selectors
       </h2>
-      <p className="mt-1 text-sm text-ink-soft">
+      <p className="mt-1 text-sm text-ink-soft" id={hintId}>
         Added selectors are checked in future DNS snapshots. Removing a selector keeps its stored
         observations and does not stop checks for selectors discovered by other means.
       </p>
       {canManage ? (
         <form
-          className="mt-3 flex flex-wrap items-end gap-2"
+          className="mt-3"
+          noValidate
+          ref={validation.formRef}
           onSubmit={(event) => {
             event.preventDefault();
-            void mutate("POST", new FormData(event.currentTarget).get("selector"));
+            void mutate(
+              "POST",
+              String(new FormData(event.currentTarget).get("selector") ?? ""),
+              event.nativeEvent.submitter,
+            );
           }}
         >
-          <label className="grid min-w-0 gap-1 text-sm">
-            DKIM selector
-            <input
-              autoComplete="off"
-              className="rounded border border-border bg-surface px-2 py-1 font-mono"
-              disabled={busy}
-              maxLength={253}
-              name="selector"
-              required
-              spellCheck={false}
-            />
-          </label>
-          <Button disabled={busy} size="sm" type="submit">
-            Add selector
-          </Button>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="grid min-w-0 gap-1 text-sm">
+              DKIM selector
+              <input
+                {...validation.fieldAttributes("selector", hintId)}
+                autoComplete="off"
+                className={`rounded border border-border bg-surface px-2 py-1 font-mono ${validationControlClass}`}
+                maxLength={253}
+                name="selector"
+                onChange={() => validation.clearField("selector")}
+                readOnly={busy}
+                ref={selectorInput}
+                required
+                spellCheck={false}
+              />
+            </label>
+            <Button
+              aria-disabled={busy}
+              className="aria-disabled:opacity-50"
+              size="sm"
+              type="submit"
+            >
+              Add selector
+            </Button>
+          </div>
+          <FieldError {...validation.fieldError("selector")} />
+          <FormError feedback={validation.feedback} announcement={validation.announcement} />
         </form>
-      ) : null}
-      {error !== null ? (
-        <p className="mt-2 text-sm" role="alert">
-          {error}
-        </p>
       ) : null}
       {selectors.length === 0 ? (
         <p className="mt-3 text-sm text-ink-soft">No selectors added.</p>
@@ -283,9 +339,10 @@ function MonitoredDkimSelectors({ domain, request, selectors, canManage, onChang
               <code className="min-w-0 break-all">{selector}</code>
               {canManage ? (
                 <Button
+                  aria-disabled={busy}
                   aria-label={`Remove selector ${selector}`}
-                  disabled={busy}
-                  onClick={() => void mutate("DELETE", selector)}
+                  className="aria-disabled:opacity-50"
+                  onClick={(event) => void mutate("DELETE", selector, event.currentTarget)}
                   size="sm"
                   type="button"
                   variant="outline"

@@ -1,5 +1,5 @@
+import { chromium, expect as expectPage } from "@playwright/test";
 import { build } from "esbuild";
-import { chromium } from "@playwright/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 let browser;
@@ -58,9 +58,12 @@ beforeAll(async () => {
     import React from 'react';
     import {createRoot} from 'react-dom/client';
     import Page from './src/client/domain-dkim-keys.jsx';
+    import {StatusAnnouncerProvider} from './src/client/status-announcer.jsx';
     const root = createRoot(document.getElementById('root'));
     window.mountDkim = (domain, request, canManageSelectors) =>
-      root.render(React.createElement(Page, {domain, request, canManageSelectors}));
+      root.render(React.createElement(StatusAnnouncerProvider, null,
+        React.createElement(Page, {domain, request, canManageSelectors})));
+
   `,
       resolveDir: process.cwd(),
       loader: "jsx",
@@ -95,7 +98,38 @@ describe("DKIM keys real component API loading", () => {
     }
   }, 30000);
 
-  it("adds and removes a selector from the monitored list without waiting for DNS evidence", async () => {
+  it("links DKIM selector validation errors to the input and announces them on Enter", async () => {
+    const page = await setup([], [], false, true);
+    try {
+      await page.route("**/api/v1/dkim-keys?**", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        return route.fulfill({
+          status: 400,
+          json: {
+            status: "error",
+            error: { code: "invalid-request", message: "Enter a valid DKIM selector" },
+          },
+        });
+      });
+      const settings = page.getByRole("region", { name: "Monitored DKIM selectors" });
+      const selector = settings.getByRole("textbox", { name: "DKIM selector" });
+      await selector.fill("invalid selector");
+      await selector.press("Enter");
+      await expectPage(selector).toHaveAttribute("aria-invalid", "true");
+      await expectPage(selector).toHaveAccessibleDescription(
+        /Added selectors are checked in future DNS snapshots.*Enter a valid DKIM selector/u,
+      );
+      await expectPage(selector).toBeFocused();
+      await expectPage(settings.getByRole("alert")).toHaveText("Enter a valid DKIM selector");
+      await selector.fill("rotation.next");
+      await expectPage(selector).not.toHaveAttribute("aria-invalid", "true");
+      await expectPage(selector).toHaveAccessibleDescription(/Added selectors are checked/u);
+    } finally {
+      await page.close();
+    }
+  }, 30000);
+
+  it("announces selector changes and retains keyboard focus while updating the monitored list", async () => {
     const page = await setup([], [], false, true);
     const selectors = new Set();
     try {
@@ -118,11 +152,24 @@ describe("DKIM keys real component API loading", () => {
         });
       });
       const settings = page.getByRole("region", { name: "Monitored DKIM selectors" });
-      await settings.getByRole("textbox", { name: "DKIM selector" }).fill("rotation.next");
-      await settings.getByRole("button", { name: "Add selector" }).click();
+      const selector = settings.getByRole("textbox", { name: "DKIM selector" });
+      const announcer = page.locator('[role="status"][aria-live="polite"]');
+      await selector.fill("rotation.next");
+      await page.keyboard.press("Tab");
+      await expectPage(settings.getByRole("button", { name: "Add selector" })).toBeFocused();
+      await page.keyboard.press("Enter");
       const remove = settings.getByRole("button", { name: "Remove selector rotation.next" });
-      await remove.click();
+      await expectPage(remove).toBeEnabled();
+      await expectPage(announcer).toHaveText("Monitored selector rotation.next added.");
+      await expectPage(selector).toHaveValue("");
+      await expectPage(selector).toBeFocused();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expectPage(remove).toBeFocused();
+      await page.keyboard.press("Enter");
       await settings.getByText("No selectors added.").waitFor();
+      await expectPage(announcer).toHaveText("Monitored selector rotation.next removed.");
+      await expectPage(selector).toBeFocused();
       expect([...selectors]).toEqual([]);
     } finally {
       await page.close();

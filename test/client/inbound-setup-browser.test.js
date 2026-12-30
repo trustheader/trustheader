@@ -200,6 +200,55 @@ it("saves and edits a receiving route for the selected receiving channel", async
   }
 });
 
+it("links receiving route validation errors to only the failing field", async () => {
+  const setup = baseSetup(true);
+  setup.channels[0].providerPath = "google-workspace";
+  const page = await mountSetup(setup);
+  try {
+    const form = page.getByRole("form", { name: "Receiving route" });
+    const receiving = form.getByLabel("Receiving domain", { exact: true });
+    const mailbox = form.getByLabel("Expected mailbox domains");
+    const gateway = form.getByLabel("Approved gateway domains");
+    const save = form.getByRole("button", { name: "Save receiving route" });
+    const cases = [
+      [
+        receiving,
+        "invalid-domain",
+        /active monitored domain.*Enter a valid receiving domain/u,
+        "receiving.example.invalid",
+      ],
+      [
+        mailbox,
+        "invalid-mailbox",
+        /separated by commas or new lines.*valid, distinct mailbox domains/u,
+        "mailbox.example.invalid",
+      ],
+      [
+        gateway,
+        "invalid-gateway",
+        /separated by commas or new lines.*valid, distinct gateway domains/u,
+        "",
+      ],
+    ];
+    // Give the other required controls values so browser constraints do not mask the failing field.
+    await mailbox.fill("mailbox.example.invalid");
+    for (const [field, invalid, description, corrected] of cases) {
+      await field.fill(invalid);
+      await save.press("Enter");
+      await expectPage(field).toHaveAttribute("aria-invalid", "true");
+      await expectPage(field).toHaveAccessibleDescription(description);
+      await expectPage(field).toBeFocused();
+      for (const other of [receiving, mailbox, gateway].filter((control) => control !== field)) {
+        await expectPage(other).not.toHaveAttribute("aria-invalid", "true");
+      }
+      await field.fill(corrected);
+      await expectPage(field).not.toHaveAttribute("aria-invalid", "true");
+    }
+  } finally {
+    await page.close();
+  }
+});
+
 describe("InboundSetupPage ready layout and collapsed notes", () => {
   it("surfaces EnableForm above collapsed disclosures while keeping PrivacyBoundary visible", async () => {
     const page = await mountSetup(baseSetup(false));
