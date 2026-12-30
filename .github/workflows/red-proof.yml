@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - uses: rknightion/.github/.github/actions/setup-just@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
+      - uses: rknightion/.github/.github/actions/setup-just@1e8d0545db8143b484dcd2bf2b153211f92e4796 # v1.71.0
       - run: just setup
       - name: Install component-browser test runtime
         timeout-minutes: 7
