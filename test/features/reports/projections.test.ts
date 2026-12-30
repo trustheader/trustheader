@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type {
-  AlignmentObservation,
-  ReportBrowserItem,
-  SourceObservation,
-} from "../../../src/features/reports/models";
+import type { AlignmentObservation } from "../../../src/features/reports/models";
 import {
   buildAlignmentBreakdown,
-  filterReportBrowser,
   projectFailureReport,
-  rankSourceVolumes,
 } from "../../../src/features/reports/projections";
 
 describe("failure-report projection", () => {
@@ -86,21 +80,6 @@ describe("failure-report projection", () => {
   });
 });
 
-function source(
-  sourceIp: string,
-  count: number,
-  dkimEvaluated: string,
-  spfEvaluated: string,
-): SourceObservation {
-  return {
-    sourceIp,
-    providerName: null,
-    count,
-    dkimEvaluated,
-    spfEvaluated,
-  };
-}
-
 function alignment(
   id: number,
   count: number,
@@ -134,105 +113,6 @@ function alignment(
   };
 }
 
-describe("source-volume projection", () => {
-  it("ranks by count-weighted volume and segments aligned pass from fail", () => {
-    const projection = rankSourceVolumes(
-      [
-        source("192.0.2.10", 2, "fail", "fail"),
-        source("192.0.2.20", 70, "pass", "fail"),
-        source("192.0.2.10", 30, "fail", "pass"),
-        source("192.0.2.30", 8, "fail", "fail"),
-      ],
-      { maxRows: 2, sourceHref: (sourceIp) => `/sources/${sourceIp}` },
-    );
-
-    expect(projection.rows).toEqual([
-      {
-        sourceIp: "192.0.2.20",
-        providerName: null,
-        totalMessages: 70,
-        passMessages: 70,
-        failMessages: 0,
-        unknownMessages: 0,
-        alignedPassRate: 100,
-        sourceHref: "/sources/192.0.2.20",
-      },
-      {
-        sourceIp: "192.0.2.10",
-        providerName: null,
-        totalMessages: 32,
-        passMessages: 30,
-        failMessages: 2,
-        unknownMessages: 0,
-        alignedPassRate: 93.75,
-        sourceHref: "/sources/192.0.2.10",
-      },
-    ]);
-    expect(projection.longTail).toEqual({
-      sourceCount: 1,
-      totalMessages: 8,
-      passMessages: 0,
-      failMessages: 8,
-      unknownMessages: 0,
-    });
-  });
-
-  it("keeps unknown evaluated values out of both pass and fail counts", () => {
-    const projection = rankSourceVolumes(
-      [source("192.0.2.40", 6, "temperror", "fail"), source("192.0.2.40", 4, "pass", "unknown")],
-      { maxRows: 1 },
-    );
-
-    expect(projection.rows[0]).toMatchObject({
-      totalMessages: 10,
-      passMessages: 4,
-      failMessages: 0,
-      unknownMessages: 6,
-      alignedPassRate: 100,
-    });
-  });
-
-  it("keeps authentic, operator-included, and unassessed volume separate through the long tail", () => {
-    const projection = rankSourceVolumes(
-      [
-        {
-          ...source("192.0.2.10", 10, "pass", "pass"),
-          inclusionOrigin: "authentically-included",
-        },
-        {
-          ...source("192.0.2.10", 2, "pass", "fail"),
-          inclusionOrigin: "operator-included",
-        },
-        {
-          ...source("192.0.2.20", 5, "fail", "fail"),
-          inclusionOrigin: "unassessed",
-        },
-        {
-          ...source("192.0.2.30", 7, "fail", "fail"),
-          inclusionOrigin: "operator-included",
-        },
-      ],
-      { maxRows: 2 },
-    );
-
-    expect(projection.rows[0]?.authenticityOrigins).toEqual({
-      authenticallyIncluded: 10,
-      operatorIncluded: 2,
-      unassessed: 0,
-    });
-    expect(projection.rows[1]?.authenticityOrigins).toEqual({
-      authenticallyIncluded: 0,
-      operatorIncluded: 7,
-      unassessed: 0,
-    });
-    expect(projection.longTail?.authenticityOrigins).toEqual({
-      authenticallyIncluded: 0,
-      operatorIncluded: 0,
-      unassessed: 5,
-    });
-  });
-});
-
 describe("authentication and alignment projection", () => {
   it.each([3, 6_000_000_000_000_000])(
     "keeps relative weights for observations of %i messages",
@@ -250,16 +130,6 @@ describe("authentication and alignment projection", () => {
       expect(projection.buckets[0]?.messageCount).toBe(
         Math.min(2 * weight, Number.MAX_SAFE_INTEGER),
       );
-      const volume = rankSourceVolumes(
-        [
-          source("192.0.2.1", weight, "pass", "pass"),
-          source("192.0.2.1", weight, "pass", "pass"),
-          source("192.0.2.1", weight, "fail", "fail"),
-        ],
-        { maxRows: 1 },
-      );
-      expect(volume.rows[0]?.alignedPassRate).toBeCloseTo(200 / 3);
-      expect(volume.rows[0]?.passMessages).toBe(Math.min(2 * weight, Number.MAX_SAFE_INTEGER));
     },
   );
 
@@ -328,56 +198,5 @@ describe("authentication and alignment projection", () => {
       operatorIncluded: 3,
       unassessed: 2,
     });
-  });
-});
-
-function report(id: number, overrides: Partial<ReportBrowserItem> = {}): ReportBrowserItem {
-  return {
-    id,
-    reportType: "dmarc-aggregate",
-    policyDomain: "example.invalid",
-    reporterName: "Example receiver",
-    periodStart: 1_787_011_200,
-    periodEnd: 1_787_097_600,
-    receivedAt: "2026-08-18T00:00:00.000Z",
-    recordCount: 4,
-    warnings: { state: "none", items: [] },
-    authenticity: {
-      state: "unknown",
-      label: "Not recorded",
-      detail: "No persisted authenticity result is available.",
-    },
-    archive: {
-      state: "unavailable",
-      objectKey: null,
-      downloadHref: null,
-      detail: "No authenticated download route is mounted.",
-    },
-    ...overrides,
-  };
-}
-
-describe("report-browser projection", () => {
-  it("filters by domain, reporter, type and overlapping period", () => {
-    const reports = [
-      report(1),
-      report(2, {
-        reportType: "tlsrpt",
-        policyDomain: "second.invalid",
-        reporterName: "Another receiver",
-        periodStart: 1_787_097_601,
-        periodEnd: 1_787_184_000,
-      }),
-    ];
-
-    expect(
-      filterReportBrowser(reports, {
-        policyDomain: "EXAMPLE.INVALID",
-        reporter: "example",
-        reportType: "dmarc-aggregate",
-        periodStart: 1_787_000_000,
-        periodEnd: 1_787_050_000,
-      }).map(({ id }) => id),
-    ).toEqual([1]);
   });
 });

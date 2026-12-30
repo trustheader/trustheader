@@ -10,15 +10,6 @@ import type {
 
 export type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 
-export interface SourceObservation {
-  readonly sourceIp: string;
-  readonly providerName: string | null;
-  readonly count: number;
-  readonly dkimEvaluated: string;
-  readonly spfEvaluated: string;
-  readonly inclusionOrigin?: ReportInclusionOrigin;
-}
-
 export interface SourceVolumeRow {
   readonly sourceIp: string;
   readonly providerName: string | null;
