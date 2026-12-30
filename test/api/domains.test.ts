@@ -107,15 +107,9 @@ function snapshots(
 
 function cleanupStore(): DomainCleanupStore & {
   removeAndEnqueue: Mock;
-  retry: Mock;
 } {
   return {
     removeAndEnqueue: vi.fn(() => Promise.resolve(true)),
-    due: vi.fn(() => Promise.resolve([])),
-    hasCentralReference: vi.fn(() => Promise.resolve(false)),
-    complete: vi.fn(() => Promise.resolve()),
-    retain: vi.fn(() => Promise.resolve()),
-    retry: vi.fn(() => Promise.resolve()),
   };
 }
 

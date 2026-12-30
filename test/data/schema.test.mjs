@@ -3,9 +3,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { cleanupCandidate, createD1DomainCleanupStore } from "../../src/data/domain-cleanup";
+import { cleanupCandidate } from "../../src/data/domain-cleanup";
+import { createD1ReportAuthorizationDnsRepository } from "../../src/dns/report-authorization-repository";
+import { createReportAuthorizationDnsService } from "../../src/dns/report-authorization-service";
 import {
   assertTenantScopedSql,
   DEFAULT_TENANT_ID,
@@ -546,67 +548,105 @@ describe("initial D1 migration", () => {
     }
   });
 
-  it("marks authorization cleanup complete through the D1 store against the applied schema", async () => {
-    const database = databaseWithAllMigrations();
+  it.each([
+    ["deleted", "completed"],
+    ["already-absent", "completed"],
+    ["failed", "retrying"],
+    ["shared", "retained"],
+  ])(
+    "records %s authorization cleanup as %s against the applied schema",
+    async (outcome, status) => {
+      const database = databaseWithAllMigrations();
 
-    try {
-      const candidate = cleanupCandidate({
-        recordName: "other.invalid._report._dmarc.reports.example.invalid",
-        recordValue: "v=DMARC1;",
-        policyDomain: "other.invalid",
-        reportingDomain: "reports.example.invalid",
-        now: "2026-08-19T00:00:00Z",
-      });
-      database
-        .prepare(
-          `INSERT INTO dns_authorization_cleanup
+      try {
+        const candidate = cleanupCandidate({
+          recordName: "other.invalid._report._dmarc.reports.example.invalid",
+          recordValue: "v=DMARC1;",
+          policyDomain: "other.invalid",
+          reportingDomain: "reports.example.invalid",
+          now: "2026-08-19T00:00:00Z",
+        });
+        database
+          .prepare(
+            `INSERT INTO dns_authorization_cleanup
              (tenant_id, record_name, record_value, policy_domain,
               reporting_domain, status, attempt_count, next_attempt_at,
               last_error, created_at, updated_at, completed_at)
            VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?, NULL)`,
-        )
-        .run(
-          "default",
-          candidate.recordName,
-          candidate.recordValue,
-          candidate.policyDomain,
-          candidate.reportingDomain,
-          candidate.nextAttemptAt,
-          candidate.createdAt,
-          candidate.updatedAt,
-        );
-      const store = createD1DomainCleanupStore({
-        prepare(sql) {
-          return {
-            bind(...values) {
+          )
+          .run(
+            "default",
+            candidate.recordName,
+            candidate.recordValue,
+            candidate.policyDomain,
+            candidate.reportingDomain,
+            candidate.nextAttemptAt,
+            candidate.createdAt,
+            candidate.updatedAt,
+          );
+        if (outcome === "shared") {
+          database.exec(`
+          INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-b', 'B', '2026-08-19T00:00:00Z');
+          INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+          VALUES ('tenant-b', 'other.invalid', '2026-08-19T00:00:00Z', 'central', 'synthetic-token', 0);
+        `);
+        }
+        const now = "2026-08-19T00:01:00.000Z";
+        const repository = createD1ReportAuthorizationDnsRepository(
+          {
+            prepare(sql) {
               return {
-                run() {
-                  database.prepare(sql).run(...values);
-                  return Promise.resolve();
+                bind(...values) {
+                  return {
+                    all() {
+                      return Promise.resolve({ results: database.prepare(sql).all(...values) });
+                    },
+                    run() {
+                      database.prepare(sql).run(...values);
+                      return Promise.resolve();
+                    },
+                  };
                 },
               };
             },
-          };
-        },
-      });
+          },
+          () => new Date(now),
+        );
+        const remove = vi.fn(() => Promise.resolve({ status: outcome }));
+        const service = createReportAuthorizationDnsService({
+          tenantId: "default",
+          reportingDomain: candidate.reportingDomain,
+          repository,
+          publisher: { remove, publish: vi.fn() },
+        });
+        await expect(service.processDue()).resolves.toEqual({
+          processed: 1,
+          unavailable: outcome === "failed" ? 1 : 0,
+        });
+        if (outcome === "shared") expect(remove).not.toHaveBeenCalled();
+        else expect(remove.mock.calls).toEqual([[candidate.recordName, candidate.recordValue]]);
 
-      await store.complete(candidate, "2026-08-19T00:01:00Z");
-
-      expect(
-        database
-          .prepare(
-            `SELECT status, completed_at FROM dns_authorization_cleanup
+        expect(
+          database
+            .prepare(
+              `SELECT status, completed_at, updated_at, attempt_count, next_attempt_at, last_error FROM dns_authorization_cleanup
              WHERE tenant_id = 'default' AND record_name = ?`,
-          )
-          .get(candidate.recordName),
-      ).toEqual({
-        status: "completed",
-        completed_at: "2026-08-19T00:01:00Z",
-      });
-    } finally {
-      database.close();
-    }
-  });
+            )
+            .get(candidate.recordName),
+        ).toEqual({
+          status,
+          completed_at: status === "retrying" ? null : now,
+          updated_at: now,
+          attempt_count: status === "retrying" ? 1 : 0,
+          next_attempt_at:
+            status === "retrying" ? "2026-08-19T00:02:00.000Z" : candidate.nextAttemptAt,
+          last_error: status === "retrying" ? "provider-delete-failed" : null,
+        });
+      } finally {
+        database.close();
+      }
+    },
+  );
 
   it("resets a re-removed authorization record from retrying to pending", () => {
     const database = databaseWithAllMigrations();
@@ -737,22 +777,10 @@ describe("tenant-scoped data access", () => {
         .filter(({ query }) => /\b(SELECT|INSERT|UPDATE|DELETE)\b/i.test(query)),
     );
 
-    expect(directPrepareCalls).toHaveLength(2);
+    expect(directPrepareCalls).toHaveLength(1);
     expect(queryStrings).not.toHaveLength(0);
-    const globalCleanupQueries = queryStrings.filter(({ path }) =>
-      path.endsWith("domain-cleanup.ts"),
-    );
-    expect(globalCleanupQueries).not.toHaveLength(0);
-    expect(
-      globalCleanupQueries.some(({ query }) =>
-        /FROM\s+monitored_domain[\s\S]*WHERE\s+domain\s*=\s*\?[\s\S]*ingest_mode\s*=\s*'central'/iu.test(
-          query,
-        ),
-      ),
-    ).toBe(true);
     for (const { path, query } of queryStrings) {
-      if (path.endsWith("domain-cleanup.ts")) continue;
-      expect(() => assertTenantScopedSql(query)).not.toThrow();
+      expect(() => assertTenantScopedSql(query), path).not.toThrow();
     }
   });
 });
