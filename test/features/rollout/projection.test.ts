@@ -525,7 +525,7 @@ describe("rollout readiness and policy impact", () => {
     ]);
   });
 
-  it("uses verified platform evidence for an exact SPF include and never guesses from a provider label", () => {
+  it("offers guidance for a verified platform and no record for a provider label", () => {
     const result = buildRolloutAssessment(
       input({
         inventory: {
@@ -593,20 +593,12 @@ describe("rollout readiness and policy impact", () => {
       sourceIp: "192.0.2.11",
       decision: "authorized",
       progress: "in-progress",
-      availability: "exact",
+      availability: "guidance-only",
       platform: {
         platformName: "Fictional Mail",
         guidanceUrl: "https://docs.example.invalid/authentication",
       },
-      exactRecords: [
-        {
-          kind: "spf-include",
-          recordName: "@",
-          recordType: "TXT",
-          value: "include:_spf.example.invalid",
-          provenance: "versioned-platform-spf",
-        },
-      ],
+      exactRecords: [],
     });
     expect(result.senderRemediations[1]).toMatchObject({
       sourceIp: "192.0.2.12",

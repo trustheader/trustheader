@@ -380,23 +380,11 @@ function remediationRecords(
   evidence: RolloutSenderRemediationEvidence | undefined,
 ): readonly RolloutRemediationRecord[] {
   if (evidence === undefined) return Object.freeze([]);
-  const sourceRows = reportRows.filter((row) => row.sourceIp === sourceIp);
-  const spfFailed = sourceRows.some((row) => row.spfEvaluated === "fail");
-  const dkimFailed = sourceRows.some((row) => row.dkimEvaluated === "fail");
+  // Platform verification covers the shared catalogue. Exact records need domain evidence.
+  const dkimFailed = reportRows.some(
+    (row) => row.sourceIp === sourceIp && row.dkimEvaluated === "fail",
+  );
   const records: RolloutRemediationRecord[] = [];
-  if (spfFailed && evidence.platform?.spfInclude !== null && evidence.platform !== null) {
-    records.push(
-      Object.freeze({
-        kind: "spf-include" as const,
-        recordName: "@",
-        recordType: "TXT" as const,
-        value: `include:${evidence.platform.spfInclude}`,
-        instruction: `Add include:${evidence.platform.spfInclude} to the existing SPF record; do not replace other authorised mechanisms.`,
-        provenance: "versioned-platform-spf" as const,
-        observedAt: evidence.platform.snapshotRefreshedAt,
-      }),
-    );
-  }
   if (dkimFailed) {
     const recordsByName = new Map<
       string,
