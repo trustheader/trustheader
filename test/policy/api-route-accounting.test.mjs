@@ -5,6 +5,17 @@ import { validateApiRouteAccounting } from "../../scripts/policy/api-route-accou
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
+it("accounts for source decision history and server-supplied raw downloads without static callers", async () => {
+  const { failures, inventory } = await validateApiRouteAccounting(root);
+  for (const path of ["/api/v1/sources/:sourceIp/history", "/api/v1/reports/:reportId/raw"]) {
+    expect(inventory.find((route) => route.method === "GET" && route.path === path)).toMatchObject({
+      status: "programmatic-only",
+      reason: expect.stringMatching(/\S/u),
+    });
+    expect(failures.filter((failure) => failure.includes(`GET ${path}`))).toEqual([]);
+  }
+});
+
 describe("shipping incident action route accounting", () => {
   let result;
   beforeAll(async () => {
