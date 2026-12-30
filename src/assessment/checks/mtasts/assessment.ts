@@ -1,7 +1,10 @@
 import {
+  discoveryCandidates,
   isPlainText,
+  MAX_MTA_STS_AGE_SECONDS,
   matchesMx,
-  parseMtaStsPolicy as parsePolicy,
+  parseDiscoveryPolicyId,
+  parseMtaStsPolicySyntax,
   readBoundedUtf8,
 } from "../../../mta-sts/incumbent-policy";
 import { defaultFetch } from "../../../shared/fetcher";
@@ -16,7 +19,6 @@ import { jsonQuery, parseMxRecords } from "../mx/dns";
 const CHECK_ID = "tls-mta-sts";
 const POLICY_PATH = "/.well-known/mta-sts.txt";
 const ONE_WEEK_SECONDS = 604_800;
-const MAX_POLICY_AGE_SECONDS = 31_557_600;
 const POLICY_FETCH_TIMEOUT_MS = 10_000;
 const MAX_POLICY_BODY_BYTES = 65_536;
 
@@ -33,7 +35,7 @@ export default defineCheck(
     async run(value) {
       const context = narrowAssessmentContext(value);
       const discovery = await lookupTxt(context.resolver, `_mta-sts.${context.domain}`);
-      const records = discovery.records.filter((candidate) => candidate.startsWith("v=STSv1;"));
+      const records = discoveryCandidates(discovery.records);
       if (records.length === 0) {
         return finding("warn", null, "No MTA-STS discovery record was found.");
       }
@@ -45,7 +47,7 @@ export default defineCheck(
         );
       }
       const record = records[0] ?? "";
-      const policyId = parseDiscoveryRecord(record);
+      const policyId = parseDiscoveryPolicyId(record);
       if (policyId === null) {
         return finding("fail", record, "The MTA-STS discovery record has invalid syntax.");
       }
@@ -125,7 +127,7 @@ export default defineCheck(
           `The MTA-STS policy body exceeds the 65536-byte safety limit. ${policyHostEvidence}`,
         );
       }
-      const policy = parsePolicy(policyBody);
+      const policy = parseMtaStsPolicySyntax(policyBody);
       if (policy === null) {
         return finding(
           "fail",
@@ -133,7 +135,7 @@ export default defineCheck(
           `The MTA-STS policy has invalid syntax or is missing a required field. ${policyHostEvidence}`,
         );
       }
-      if (policy.maxAge > MAX_POLICY_AGE_SECONDS) {
+      if (policy.maxAge > MAX_MTA_STS_AGE_SECONDS) {
         return finding(
           "fail",
           `mode=${policy.mode}; max_age=${String(policy.maxAge)}; policy id=${policyId}`,
@@ -208,25 +210,6 @@ export default defineCheck(
   },
   ["mx-hygiene"],
 );
-
-function parseDiscoveryRecord(record: string): string | null {
-  const fields = record.split(";");
-  if (fields[0] !== "v=STSv1") return null;
-  let policyId: string | null = null;
-  for (let index = 1; index < fields.length; index += 1) {
-    const field = fields[index]?.trim() ?? "";
-    if (field === "" && index === fields.length - 1) continue;
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}=[^=;\s]+$/.test(field)) {
-      return null;
-    }
-    if (field.startsWith("id=") && policyId === null) {
-      const value = field.slice(3);
-      if (!/^[A-Za-z0-9]{1,32}$/.test(value)) return null;
-      policyId = value;
-    }
-  }
-  return policyId;
-}
 
 function finding(status: Finding["status"], observed: string | null, detail: string): Finding {
   return {

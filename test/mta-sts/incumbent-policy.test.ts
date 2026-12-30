@@ -162,10 +162,25 @@ describe("incumbent MTA-STS policy reader", () => {
     });
   });
 
+  it.each([31557600, 31557601, 9999999999])(
+    "checks max_age %i in both strict readers",
+    async (age) => {
+      const body = enforce.replace("1209600", String(age));
+      const expected = age === 31557600 ? expect.objectContaining({ maxAge: age }) : null;
+      expect(parseMtaStsPolicy(body)).toEqual(expected);
+      await expect(fetchMtaStsPolicy(domain, async () => new Response(body))).resolves.toEqual(
+        expected,
+      );
+    },
+  );
+
   it("rejects malformed and unsupported incumbent charset parameters", async () => {
     for (const contentType of [
       'text/plain; charset="utf-16 broken"',
       "text/plain; charset=utf-16",
+      "text/plain; charset=utf-8; charset=iso-8859-1",
+      'text/plain; charset="utf-8',
+      "text/plain; charset=; charset=utf-8",
     ]) {
       await expect(
         fetchMtaStsPolicy(

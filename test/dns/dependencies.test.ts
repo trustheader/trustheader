@@ -175,9 +175,40 @@ describe("external dependency monitor", () => {
     );
   });
 
-  it("passes an AbortSignal timeout and rejects invalid 200 MTA-STS policy bodies as hard-failure", async () => {
+  it.each([
+    "v=STSv1; id=ok; id=bad_id!",
+    "v=STSv1;\nid=ok",
+    "v=STSv1; id=ok; ext=é",
+    "v=STSv1\n; id=ok",
+  ])("does not fetch for invalid discovery %s", async (record) => {
+    const fetcher = vi.fn<typeof fetch>();
+    await createDependencyMonitor({
+      resolver: mtaStsResolver(undefined, record),
+      states: {
+        replace: async () => {},
+        list: async () => [],
+        listTransitionFailures: async () => [],
+      },
+      fetch: fetcher,
+    }).check("tenant-a", "example.invalid");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["<html>not a policy</html>", "text/plain", "hard-failure"],
+    ["version: STSv1\nmode: none\nmax_age: 31557600", "text/plain", "healthy"],
+    ["version: STSv1\nmode: none\nmax_age: 31557601", "text/plain", "hard-failure"],
+    ["version: STSv1\nmode: none\nmax_age: 9999999999", "text/plain", "hard-failure"],
+    [
+      "version: STSv1\nmode: none\nmax_age: 300",
+      "text/plain; charset=utf-8; charset=iso-8859-1",
+      "hard-failure",
+    ],
+  ])("checks bounded MTA-STS response %s (%s) as %s", async (body, contentType, status) => {
     const fetcher = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
-      Promise.resolve(new Response("<html>not a policy</html>", { status: 200 })),
+      Promise.resolve(
+        new Response(body, { status: 200, headers: { "content-type": contentType } }),
+      ),
     );
     const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
     const monitor = createDependencyMonitor({
@@ -199,9 +230,7 @@ describe("external dependency monitor", () => {
     expect(replace).toHaveBeenCalledWith(
       "tenant-a",
       "example.invalid",
-      expect.arrayContaining([
-        expect.objectContaining({ kind: "mta-sts-policy", status: "hard-failure" }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ kind: "mta-sts-policy", status })]),
     );
   });
 
@@ -306,10 +335,13 @@ function resolverFor(load: (name: string, type: RecordType) => DnsResponse): Res
   return { query: async (name, type) => load(name, type) };
 }
 
-function mtaStsResolver(address: string | null = "8.8.8.8"): Resolver {
+function mtaStsResolver(
+  address: string | null = "8.8.8.8",
+  record = "v=STSv1 \t; \tid=policy1",
+): Resolver {
   return resolverFor((name, type) => {
     if (name === "_mta-sts.example.invalid" && type === "TXT") {
-      return txt("v=STSv1; id=policy-1");
+      return txt(record);
     }
     if (name === "mta-sts.example.invalid") {
       if (type === "A") {

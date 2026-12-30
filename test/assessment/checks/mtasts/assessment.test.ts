@@ -4,9 +4,13 @@ import mtasts from "../../../../src/assessment/checks/mtasts/assessment";
 import type { DohJsonMessage, Resolver } from "../../../../src/shared/resolver";
 
 describe("MTA-STS assessment", () => {
-  it("passes a valid enforced policy that covers the actual MX hosts", async () => {
+  it.each([
+    { records: ["v=STSv1; id=policy2026;"] },
+    { records: ["v=STSv1 \t; \tid=policy2026"] },
+    { records: ["v=STSv1 \t; id=ignored", "v=STSv1; id=policy2026;"] },
+  ])("passes a valid enforced policy for $records", async ({ records }) => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=policy2026;")]),
+      "_mta-sts.example.invalid|TXT": message(records.map((record) => answer(16, record))),
       "example.invalid|MX": message([
         answer(15, "10 mx1.mail.invalid."),
         answer(15, "20 mx2.mail.invalid."),
@@ -29,6 +33,7 @@ describe("MTA-STS assessment", () => {
     expect(finding).toMatchObject({ status: "pass" });
     expect(finding.observed).toContain("mode=enforce");
     expect(finding.observed).toContain("max_age=604800");
+    expect(finding.observed).toContain("policy id=policy2026");
     expect(finding.detail).toContain("certificate");
     expect(finding.detail).toContain("mta-sts.example.invalid");
     expect(fetcher).toHaveBeenCalledOnce();
@@ -67,9 +72,14 @@ describe("MTA-STS assessment", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("fails a discovery record whose policy id is not alphanumeric", async () => {
+  it.each([
+    "v=STSv1; id=bad-id;",
+    "v=STSv1; id=ok; id=bad_id!",
+    "v=STSv1;\nid=ok",
+    "v=STSv1; id=ok; ext=é",
+  ])("rejects invalid discovery syntax: %s", async (record) => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=bad-id;")]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, record)]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
@@ -174,7 +184,12 @@ describe("MTA-STS assessment", () => {
     expect(finding.observed).toContain("HTTP 404");
   });
 
-  it("fails a policy served with a non-plain media type", async () => {
+  it.each([
+    "text/html",
+    "text/plain; charset=utf-8; charset=iso-8859-1",
+    'text/plain; charset="utf-8',
+    "text/plain; charset=; charset=utf-8",
+  ])("fails a policy served with %s", async (contentType) => {
     const resolver = mappedResolver({
       "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=wrongmedia;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
@@ -185,7 +200,7 @@ describe("MTA-STS assessment", () => {
           ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
             "\r\n",
           ),
-          { headers: { "content-type": "text/html" } },
+          { headers: { "content-type": contentType } },
         ),
       ),
     );

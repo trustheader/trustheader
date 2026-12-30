@@ -3,7 +3,12 @@ import { lookupTxt } from "../assessment/checks/dmarc/dns";
 import { assessExternalDestinations } from "../assessment/checks/dmarc/external-destinations";
 import { type ParsedSpfRecord, parseSpfRecord } from "../assessment/checks/spf/parser";
 import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
-import { parseMtaStsPolicy } from "../mta-sts/incumbent-policy";
+import {
+  discoveryCandidates,
+  isPlainText,
+  parseDiscoveryPolicyId,
+  parseMtaStsPolicy,
+} from "../mta-sts/incumbent-policy";
 import { readBoundedResponseText } from "../shared/bounded-response";
 import { defaultFetch } from "../shared/fetcher";
 import { guardedPublicHttpsFetch } from "../shared/outbound-url";
@@ -360,7 +365,8 @@ async function mtaStsDependency(
 ) {
   try {
     const discovery = await lookupTxt(resolver, `_mta-sts.${domain}`);
-    if (!discovery.records.some((record) => /^v=STSv1(?:\s*;|\s*$)/iu.test(record))) return null;
+    const records = discoveryCandidates(discovery.records);
+    if (records.length !== 1 || parseDiscoveryPolicyId(records[0] ?? "") === null) return null;
     const host = `mta-sts.${domain}`;
     const unreachable = dependency(
       host,
@@ -384,13 +390,15 @@ async function mtaStsDependency(
           MTA_STS_MAX_POLICY_BYTES,
           "MTA-STS policy response exceeded its size ceiling.",
         );
-        const parsed = parseMtaStsPolicy(body);
-        if (parsed === null) {
+        if (
+          !isPlainText(response.headers.get("content-type")) ||
+          parseMtaStsPolicy(body) === null
+        ) {
           return dependency(
             host,
             "mta-sts-policy",
             "hard-failure",
-            "The MTA-STS policy endpoint returned HTTP 200 with an invalid policy body.",
+            "The MTA-STS policy endpoint returned an invalid content type or policy body.",
             checkedAt,
           );
         }

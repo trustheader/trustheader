@@ -1,7 +1,7 @@
-import { defineCheck } from "../../registry";
-import { narrowAssessmentContext } from "../../context";
-import { readTxtAnswer } from "../txt";
 import type { Finding } from "../../../shared/types";
+import { narrowAssessmentContext } from "../../context";
+import { defineCheck } from "../../registry";
+import { readTxtAnswer } from "../txt";
 
 const NO_EXTERNAL_AUTHORISATION =
   "RFC 8460 defines no external-destination authorisation mechanism; external report destinations do not require a separate DNS authorisation record.";
@@ -16,6 +16,18 @@ export interface ParsedTlsRptRecord {
   readonly destinations: readonly TlsRptDestination[];
   readonly valid: boolean;
   readonly errors: readonly string[];
+}
+
+/** RFC 8460 requires a literal prefix when discarding unrelated TXT answers.
+ * For a lone answer allow delimiter WSP and let the parser diagnose a missing rua. */
+export function isTlsRptRecordCandidate(
+  record: string,
+  _index: number,
+  records: readonly string[],
+): boolean {
+  return records.length > 1
+    ? record.startsWith("v=TLSRPTv1;")
+    : /^v=TLSRPTv1[ \t]*(?:;|$)/u.test(record);
 }
 
 export function parseTlsRptRecord(raw: string): ParsedTlsRptRecord {
@@ -127,7 +139,7 @@ export default defineCheck({
       );
     }
 
-    const candidates = records.filter((record) => record.startsWith("v=TLSRPTv1;"));
+    const candidates = records.filter(isTlsRptRecordCandidate);
     if (candidates.length !== 1) {
       return finding(
         "info",

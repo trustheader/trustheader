@@ -229,6 +229,35 @@ describe("optional _smtp._tls verification", () => {
     expect(result.status).toBe("unverifiable");
   });
 
+  const rua = `; rua=mailto:${reportAddress}`;
+  it.each([
+    [[`v=TLSRPTv1 \t${rua}`], "published", null],
+    [[`v=TLSRPTv1\n${rua}`], "malformed", "none start"],
+    [[` v=TLSRPTv1${rua}`], "malformed", "none start"],
+    [["v=TLSRPTv1"], "malformed", "required rua"],
+    [[`v=TLSRPTv1 ${rua}`, `v=TLSRPTv1${rua}`], "published", null],
+  ] as const)("verifies version boundaries in %j as %s", (records, status, detail) => {
+    const result = tlsReportingStatusFromSnapshot(
+      "policy.example.invalid",
+      tlsSnapshot(
+        records.map((value, answerIndex) => ({
+          recordKind: "tls-rpt" as const,
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT" as const,
+          selectorKey: "",
+          answerIndex,
+          state: "present" as const,
+          value,
+          preference: null,
+          errorCode: null,
+        })),
+      ),
+      { reportAddress },
+    );
+    expect(result.status).toBe(status);
+    if (detail) expect(result.detail).toContain(detail);
+  });
+
   it("accepts case-insensitive mailto and comma-separated rua destinations", () => {
     const result = tlsReportingStatusFromSnapshot(
       "policy.example.invalid",

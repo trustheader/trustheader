@@ -62,24 +62,27 @@ describe("initial MTA-STS preparation service", () => {
     expect(repository.createInitial).toHaveBeenCalledOnce();
   });
 
-  it("refuses first-time enforcement when an incumbent policy is readable", async () => {
-    const repository = memoryRepository();
-    const service = createMtaStsInitialPreparationService({
-      repository,
-      domains: domainStore(),
-      createResolver: () => resolverFor([answer(domain, "10 primary.example.invalid")]),
-      fetch: vi
-        .fn<typeof globalThis.fetch>()
-        .mockResolvedValue(
-          new Response(enforceBody(), { headers: { "content-type": "text/plain" } }),
+  it.each([1209600, 31557601])(
+    "refuses first-time enforcement when an incumbent is readable with max_age %i",
+    async (age) => {
+      const repository = memoryRepository();
+      const service = createMtaStsInitialPreparationService({
+        repository,
+        domains: domainStore(),
+        createResolver: () => resolverFor([answer(domain, "10 primary.example.invalid")]),
+        fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+          new Response(enforceBody().replace("1209600", String(age)), {
+            headers: { "content-type": "text/plain" },
+          }),
         ),
-    });
+      });
 
-    await expect(
-      service.enforceWithoutReadableIncumbent(tenantId, domain, 43_200),
-    ).rejects.toBeInstanceOf(MtaStsInitialReadableIncumbentError);
-    expect(repository.createInitial).not.toHaveBeenCalled();
-  });
+      await expect(
+        service.enforceWithoutReadableIncumbent(tenantId, domain, 43_200),
+      ).rejects.toBeInstanceOf(MtaStsInitialReadableIncumbentError);
+      expect(repository.createInitial).not.toHaveBeenCalled();
+    },
+  );
 
   it("permits first-time enforcement when the incumbent policy is unreadable", async () => {
     const repository = memoryRepository();
@@ -330,6 +333,7 @@ describe("initial MTA-STS preparation service", () => {
   it.each([
     ["U+00A0 no-break space before mode value", "mode: \u00a0enforce"],
     ["U+FEFF byte order mark before mode value", "mode: \ufeffenforce"],
+    ["excessive max_age", "max_age: 31557601"],
     ["U+2007 figure space around max_age value", "max_age: \u20071209600\u2007"],
     ["U+2000 en quad in a field name", "mo\u2000de: enforce"],
     ["U+1680 ogham space mark before mode value", "mode: \u1680enforce"],
@@ -466,6 +470,9 @@ describe("initial MTA-STS preparation service", () => {
   it.each([
     ["malformed", 'text/plain; charset="utf-16 broken"'],
     ["unsupported", "text/plain; charset=utf-16"],
+    ["duplicate", "text/plain; charset=utf-8; charset=iso-8859-1"],
+    ["unclosed", 'text/plain; charset="utf-8'],
+    ["empty", "text/plain; charset=; charset=utf-8"],
   ])("refuses an incumbent with a %s charset before a write", async (_description, contentType) => {
     const current = await currentTestingVersion(["mx.example.invalid"]);
     const repository = memoryRepository({
@@ -1350,6 +1357,7 @@ describe("initial MTA-STS preparation service", () => {
   });
 
   it.each([
+    ["malformed second id", (id: string) => `v=STSv1; id=${id}; id=bad_id!`],
     ["newline field whitespace", (id: string) => `v=STSv1;\nid=${id}`],
     ["control extension value", (id: string) => `v=STSv1; id=${id}; future=\u0000`],
     ["non-ASCII extension value", (id: string) => `v=STSv1; id=${id}; future=é`],

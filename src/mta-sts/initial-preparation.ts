@@ -4,7 +4,14 @@ import { normalizeMonitoredDomain } from "../domains/records";
 import { defaultFetch } from "../shared/fetcher";
 import type { DohJsonRecord, Resolver } from "../shared/resolver";
 import type { MtaStsPolicyDocument } from "../shared/types";
-import { fetchMtaStsPolicy, sameNormalizedMxSet } from "./incumbent-policy";
+import {
+  discoveryCandidates,
+  fetchMtaStsPolicy,
+  hasReadableIncumbent,
+  MAX_MTA_STS_AGE_SECONDS,
+  parseDiscoveryPolicyId,
+  sameNormalizedMxSet,
+} from "./incumbent-policy";
 import type { MtaStsPolicyCandidate, MtaStsPolicyVersion } from "./publication";
 
 export const INITIAL_MTA_STS_MAX_AGE_SECONDS = 86_400;
@@ -358,7 +365,7 @@ export function createMtaStsInitialPreparationService(
         maxAge,
         "enforce",
       );
-      if ((await fetchMtaStsPolicy(normalizedDomain, fetcher, options.createResolver())) !== null) {
+      if (await hasReadableIncumbent(normalizedDomain, fetcher, options.createResolver())) {
         throw new MtaStsInitialReadableIncumbentError();
       }
       const createdAt = now();
@@ -387,7 +394,7 @@ export function createMtaStsInitialPreparationService(
       const normalizedDomain = normalizeRequestedDomain(domain);
       const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
       if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
-      if (!Number.isSafeInteger(maxAge) || maxAge < 300 || maxAge > 31_557_600) {
+      if (!Number.isSafeInteger(maxAge) || maxAge < 300 || maxAge > MAX_MTA_STS_AGE_SECONDS) {
         throw new MtaStsInitialConsistencyError();
       }
       const current = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
@@ -737,7 +744,7 @@ async function lookupLinkedDiscoveryRecords(
     const cnames = owned.filter((answer) => answer.type === 5);
     if (txt.length > 0) {
       if (cnames.length > 0) throw new MtaStsInitialDiscoveryUnavailableError();
-      return txt.map(({ data }) => data).filter((record) => /^v=STSv1[\t ]*;/u.test(record));
+      return discoveryCandidates(txt.map(({ data }) => data));
     }
     if (cnames.length === 0) return [];
     if (cnames.length !== 1) throw new MtaStsInitialDiscoveryUnavailableError();
@@ -763,52 +770,6 @@ function normalizeDiscoveryName(value: string): string | null {
     return null;
   }
   return normalized;
-}
-
-function trimTrailingHorizontalWhitespace(value: string): string {
-  let end = value.length;
-  while (end > 0 && (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)) {
-    end -= 1;
-  }
-  return value.slice(0, end);
-}
-
-function trimHorizontalWhitespace(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && (value.charCodeAt(start) === 0x20 || value.charCodeAt(start) === 0x09)) {
-    start += 1;
-  }
-  while (
-    end > start &&
-    (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)
-  ) {
-    end -= 1;
-  }
-  return value.slice(start, end);
-}
-
-function parseDiscoveryPolicyId(record: string): string | null {
-  const fields = record.split(";");
-  if (trimTrailingHorizontalWhitespace(fields[0] ?? "") !== "v=STSv1") return null;
-  let policyId: string | null = null;
-  for (let index = 1; index < fields.length; index += 1) {
-    const field = trimHorizontalWhitespace(fields[index] ?? "");
-    if (field === "" && index === fields.length - 1) continue;
-    const separator = field.indexOf("=");
-    if (
-      separator <= 0 ||
-      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/u.test(field.slice(0, separator)) ||
-      !/^[\x21-\x3A\x3C\x3E-\x7E]+$/u.test(field.slice(separator + 1))
-    ) {
-      return null;
-    }
-    if (field.slice(0, separator) !== "id") continue;
-    const value = field.slice(separator + 1);
-    if (!/^[A-Za-z0-9]{1,32}$/u.test(value)) return null;
-    if (policyId === null) policyId = value;
-  }
-  return policyId;
 }
 
 async function findOwnedDomain(
@@ -952,7 +913,7 @@ async function policyWithMaxAge(
 }
 
 function assertValidMaxAge(maxAge: number): void {
-  if (!Number.isSafeInteger(maxAge) || maxAge < 300 || maxAge > 31_557_600) {
+  if (!Number.isSafeInteger(maxAge) || maxAge < 300 || maxAge > MAX_MTA_STS_AGE_SECONDS) {
     throw new MtaStsInitialInvalidMaxAgeError();
   }
 }
