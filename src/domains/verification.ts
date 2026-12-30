@@ -1,14 +1,14 @@
-import { parseTlsRptRecord } from "../assessment/checks/tlsrpt/record";
+import { isTlsRptRecordCandidate, parseTlsRptRecord } from "../assessment/checks/tlsrpt/record";
 import { TLSRPT_HTTPS_PATH } from "../ingest/tlsrpt-http";
-import type { DomainDnsSnapshot } from "./snapshot";
 import {
-  summarizeVerification,
-  verifyRecord,
   type DomainVerification,
-  type RequiredDnsRecord,
   type RecordStatus,
+  type RequiredDnsRecord,
+  summarizeVerification,
   type VerificationStatus,
+  verifyRecord,
 } from "./records";
+import type { DomainDnsSnapshot } from "./snapshot";
 import type { TlsReportingVerification } from "./tls-reporting-types";
 
 export type ExternalAuthorizationHealth =
@@ -146,7 +146,7 @@ export function tlsReportingStatusFromSnapshot(
     });
   }
 
-  const candidates = observed.filter((record) => /^\s*v=TLSRPTv1(?:\s*;|$)/u.test(record));
+  const candidates = observed.filter(isTlsRptRecordCandidate);
   if (candidates.length === 0) {
     return Object.freeze({
       ...base,
