@@ -1,10 +1,7 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { DomainDnsSnapshot } from "../../domains/snapshot";
 import type { ParsedAuthenticationEvidence } from "../../ingest/inbound/authentication-results";
-import type {
-  BoundedInboundHeaders,
-  InboundNotAssessableMessage,
-} from "../../ingest/inbound/types";
+import type { BoundedInboundHeaders } from "../../ingest/inbound/types";
 import { parseDomain } from "../../shared/domain";
 
 export type InboundQualityStatus = "assessable" | "not-assessable" | "unavailable";
@@ -438,20 +435,9 @@ export async function persistInboundQuality(
   const assessment = assessInboundEvidence(input);
   const assessedAt = input.assessedAt ?? new Date().toISOString();
   validTimestamp(assessedAt);
-  await input.store.save(input.tenantId, assessment, assessedAt, input.receivingChannelId ?? null);
-  return assessment;
-}
-
-/** Persist the fixed no-content outcome carried by InboundNotAssessableMessage. */
-export async function persistInboundNotAssessableMessage(
-  message: InboundNotAssessableMessage,
-  store: InboundAssessabilityStore,
-): Promise<InboundQualityAssessment> {
-  validTimestamp(message.receivedAt);
-  const assessment = quality("not-assessable", message.reason, remediationFor(message.reason), {});
-  // The DLQ record is a failure notice, not a channel assessment. Keep only
-  // the conservative compatibility singleton; never advance keyed state.
-  await store.save(message.tenantId, assessment, message.receivedAt, null);
+  if (input.receivingChannelId != null) {
+    await input.store.save(input.tenantId, assessment, assessedAt, input.receivingChannelId);
+  }
   return assessment;
 }
 
@@ -507,25 +493,6 @@ export function createD1InboundAssessabilityStore(
           [receivingChannelId, assessment.status, assessedAt, reason],
         ).run();
       }
-      await prepareTenantScoped(
-        database,
-        tenantId,
-        `INSERT INTO inbound_assessability (
-           tenant_id, status, assessed_at, reason, receiving_channel_id
-         ) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (tenant_id) DO UPDATE SET
-           status = excluded.status,
-           assessed_at = excluded.assessed_at,
-           reason = excluded.reason,
-           receiving_channel_id = excluded.receiving_channel_id
-         WHERE julianday(excluded.assessed_at) > julianday(inbound_assessability.assessed_at)
-            OR (julianday(excluded.assessed_at) = julianday(inbound_assessability.assessed_at)
-                AND (CASE excluded.status WHEN 'unavailable' THEN 3 WHEN 'not-assessable' THEN 2 ELSE 1 END >
-                     CASE inbound_assessability.status WHEN 'unavailable' THEN 3 WHEN 'not-assessable' THEN 2 ELSE 1 END
-                     OR (excluded.status = inbound_assessability.status
-                         AND COALESCE(excluded.reason, '') > COALESCE(inbound_assessability.reason, ''))))`,
-        [assessment.status, assessedAt, reason, receivingChannelId],
-      ).run();
     },
   };
 }

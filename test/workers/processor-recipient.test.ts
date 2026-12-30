@@ -242,7 +242,7 @@ describe("processor recipient resolution boundary", () => {
     expect(releasePreResolution).toHaveBeenCalledWith(message, "claim-a");
   });
 
-  it("records explicit not-assessable inbound shapes through main and dead-letter queues without report lifecycle writes", async () => {
+  it("drains legacy not-assessable notices on both queues without quality or lifecycle writes", async () => {
     const database = lifecycleDatabase();
     const handler = createProcessorHandler();
     for (const queue of ["ingest", "ingest-dlq"]) {
@@ -258,11 +258,7 @@ describe("processor recipient resolution boundary", () => {
       expect(item.ack).toHaveBeenCalledOnce();
       expect(item.retry).not.toHaveBeenCalled();
     }
-    expect(database.qualityWrites).toHaveLength(2);
-    expect(database.qualityWrites[0]).toContain("not-assessable");
-    expect(database.qualityWrites[0]).toContain("no-evaluable-evidence");
-    expect(database.qualityWrites[0]?.at(-1)).toBeNull();
-    expect(database.qualityWrites[1]?.at(-1)).toBeNull();
+    expect(database.qualityWrites).toEqual([]);
     expect(database.tenantLifecycleSql).toEqual([]);
     expect(database.preResolutionKeys).toEqual([]);
   });
@@ -365,7 +361,7 @@ function lifecycleDatabase() {
         run() {
           if (sql.includes("INSERT INTO inbound_assessability")) {
             qualityWrites.push([...params]);
-            return Promise.resolve({ meta: { changes: 1 } });
+            throw new Error("quality storage unavailable");
           }
           if (sql.includes("INSERT INTO pre_resolution_ingest_archive")) {
             const key = String(params[0]);

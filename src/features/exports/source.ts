@@ -127,10 +127,7 @@ export function createD1ScheduledExportDataSource(
         alignedMessageWeight === null ? null : boundedMessageCount(alignedMessageWeight);
       const failedMessageCount =
         failedMessageWeight === null ? null : boundedMessageCount(failedMessageWeight);
-      const alignedPassRate =
-        messageWeight === null || alignedMessageWeight === null || messageWeight === 0
-          ? null
-          : alignedMessageWeight / messageWeight;
+      const alignedPassRate = alignmentRate(alignedMessageWeight, failedMessageWeight);
       const previousMessageWeight =
         scopedPreviousMetrics.length === 0
           ? null
@@ -141,6 +138,10 @@ export function createD1ScheduledExportDataSource(
         scopedPreviousMetrics.length === 0
           ? null
           : scopedPreviousMetrics.reduce((total, row) => total + row.alignedMessageWeight, 0);
+      const previousFailedMessageWeight = scopedPreviousMetrics.reduce(
+        (total, row) => total + row.failedMessageWeight,
+        0,
+      );
       return {
         scope,
         period,
@@ -161,12 +162,7 @@ export function createD1ScheduledExportDataSource(
         previousPeriod: {
           period: previousPeriod,
           messageCount: previousMessageCount,
-          alignedPassRate:
-            previousMessageWeight === null ||
-            previousAlignedMessageWeight === null ||
-            previousMessageWeight === 0
-              ? null
-              : previousAlignedMessageWeight / previousMessageWeight,
+          alignedPassRate: alignmentRate(previousAlignedMessageWeight, previousFailedMessageWeight),
           reportCount:
             scopedPreviousMetrics.length === 0
               ? null
@@ -252,6 +248,21 @@ async function loadDomains(
   });
 }
 
+function alignmentRate(aligned: number | null, failed: number | null): number | null {
+  if (aligned === null || failed === null || aligned + failed === 0) return null;
+  return aligned / (aligned + failed);
+}
+
+const alignedWeightSql = `CASE
+  WHEN lower(row.dkim_evaluated) = 'pass' OR lower(row.spf_evaluated) = 'pass'
+  THEN row.count ELSE 0 END`;
+const alignmentMetricsSql = `
+         ${messageTotalSql(alignedWeightSql)} AS aligned_message_count,
+         TOTAL(${alignedWeightSql}) AS aligned_message_weight,
+         TOTAL(CASE
+           WHEN lower(row.dkim_evaluated) = 'fail' AND lower(row.spf_evaluated) = 'fail'
+             THEN row.count ELSE 0 END) AS failed_message_weight`;
+
 async function loadMetrics(
   database: TenantDatabase,
   tenantId: string,
@@ -265,16 +276,8 @@ async function loadMetrics(
          report.tenant_id,
          report.policy_domain,
          ${messageTotalSql("COALESCE(row.count, 0)")} AS message_count,
-         ${messageTotalSql(`CASE
-           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END`)} AS aligned_message_count,
          TOTAL(COALESCE(row.count, 0)) AS message_weight,
-         TOTAL(CASE
-           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END) AS aligned_message_weight,
-         TOTAL(CASE
-           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN 0 ELSE COALESCE(row.count, 0) END) AS failed_message_weight,
+         ${alignmentMetricsSql},
          COUNT(DISTINCT report.id) AS report_count
        FROM report AS report
        LEFT JOIN dmarc_row AS row
@@ -308,10 +311,10 @@ async function loadMetrics(
       row.aligned_message_weight === undefined
         ? alignedMessageCount
         : nonnegativeWeight(row.aligned_message_weight, "scheduled export aligned weight");
-    const failedMessageWeight =
-      row.failed_message_weight === undefined
-        ? Math.max(0, messageWeight - alignedMessageWeight)
-        : nonnegativeWeight(row.failed_message_weight, "scheduled export failed weight");
+    const failedMessageWeight = nonnegativeWeight(
+      row.failed_message_weight,
+      "scheduled export failed weight",
+    );
     return {
       policyDomain: nonemptyString(row.policy_domain, "scheduled export metric domain"),
       messageCount,
@@ -341,13 +344,7 @@ async function loadTopSources(
            'Unidentified source'
          ) AS source_name,
          ${messageTotalSql("row.count")} AS message_count,
-         ${messageTotalSql(`CASE
-           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END`)} AS aligned_message_count,
-         TOTAL(row.count) AS message_weight,
-         TOTAL(CASE
-           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END) AS aligned_message_weight
+         ${alignmentMetricsSql}
        FROM dmarc_row AS row
        INNER JOIN report
          ON report.tenant_id = row.tenant_id AND report.id = row.report_id
@@ -379,10 +376,10 @@ async function loadTopSources(
       row.aligned_message_count,
       "scheduled export source aligned message count",
     );
-    const messageWeight =
-      row.message_weight === undefined
-        ? messageCount
-        : nonnegativeWeight(row.message_weight, "scheduled export source message weight");
+    const failedMessageWeight = nonnegativeWeight(
+      row.failed_message_weight,
+      "scheduled export source failed weight",
+    );
     const alignedMessageWeight =
       row.aligned_message_weight === undefined
         ? alignedMessageCount
@@ -391,7 +388,7 @@ async function loadTopSources(
       name: nonemptyString(row.source_name, "scheduled export source name"),
       messageCount,
       alignedMessageCount,
-      alignedPassRate: messageWeight === 0 ? null : alignedMessageWeight / messageWeight,
+      alignedPassRate: alignmentRate(alignedMessageWeight, failedMessageWeight),
     };
   });
 }
@@ -671,9 +668,9 @@ function domainSnapshot(
     posture,
     messageCount,
     alignedPassRate:
-      metric === undefined || metric.messageWeight === 0
+      metric === undefined
         ? null
-        : metric.alignedMessageWeight / metric.messageWeight,
+        : alignmentRate(metric.alignedMessageWeight, metric.failedMessageWeight),
     reportCount: metric?.reportCount ?? null,
     assessmentScore: assessment?.score ?? null,
     assessmentGrade: assessment?.grade ?? null,
