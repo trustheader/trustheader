@@ -145,6 +145,7 @@ describe("scheduled export D1 snapshot source", () => {
               policy_domain: "example.invalid",
               message_count: 10,
               aligned_message_count: 8,
+              failed_message_weight: 2,
               report_count: 2,
             },
             {
@@ -152,6 +153,7 @@ describe("scheduled export D1 snapshot source", () => {
               policy_domain: "inactive.example.invalid",
               message_count: 100,
               aligned_message_count: 100,
+              failed_message_weight: 0,
               report_count: 4,
             },
           ];
@@ -163,6 +165,7 @@ describe("scheduled export D1 snapshot source", () => {
               source_name: "Example Mail",
               message_count: 7,
               aligned_message_count: 6,
+              failed_message_weight: 1,
             },
           ];
         }
@@ -726,6 +729,50 @@ describe("scheduled export D1 snapshot source", () => {
     }
   });
 
+  it.each([
+    { dkim: "pass", spf: "pass", aligned: 1000, failed: 0, rate: 1 },
+    { dkim: "none", spf: "softfail", aligned: 0, failed: 0, rate: null },
+    { dkim: "FAIL", spf: "FaIl", aligned: 0, failed: 1000, rate: 0 },
+    { dkim: "PaSs", spf: "unknown", aligned: 1000, failed: 0, rate: 1 },
+  ])(
+    "keeps unknown volume but evaluates only definite outcomes alongside $dkim/$spf",
+    async ({ dkim, spf, aligned, failed, rate }) => {
+      const sqlite = migratedDatabase();
+      try {
+        sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-a', 'Tenant A', '2026-07-01T00:00:00.000Z');
+        INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+          VALUES ('tenant-a', 'example.invalid', '2026-07-01T00:00:00.000Z', 'shared-token', 'tok-example', 1);
+        INSERT INTO report (id, tenant_id, report_type, reporter_org, reporter_email, external_report_id,
+          policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count)
+          VALUES (1, 'tenant-a', 'dmarc-aggregate', 'Receiver', 'reports@receiver.example.invalid', 'current',
+            'example.invalid', 1785456000, 1785542400, 'raw/current.xml', 'rfc9990', '2026-08-01T12:00:00.000Z', 2);
+      `);
+        const insert =
+          sqlite.prepare(`INSERT INTO dmarc_row (tenant_id, report_id, source_ip, count,
+        disposition, dkim_evaluated, spf_evaluated, header_from)
+        VALUES ('tenant-a', 1, '192.0.2.90', 1000, 'none', ?, ?, 'example.invalid')`);
+        insert.run("temperror", "fail");
+        insert.run(dkim, spf);
+        const source = createD1ScheduledExportDataSource(fullSqliteTenantDatabase(sqlite));
+        const snapshot = await source.loadSnapshot("tenant-a", { kind: "all-domains" }, period);
+        const volume = { messageCount: 2000, alignedPassRate: rate };
+        expect(snapshot.totals).toMatchObject({
+          ...volume,
+          alignedMessageCount: aligned,
+          failedMessageCount: failed,
+        });
+        expect(snapshot.domains).toMatchObject([volume]);
+        expect(snapshot.topSources).toMatchObject([{ ...volume, alignedMessageCount: aligned }]);
+        sqlite.exec("UPDATE report SET received_at = '2026-07-31T12:00:00.000Z'");
+        const next = await source.loadSnapshot("tenant-a", { kind: "all-domains" }, period);
+        expect(next.previousPeriod).toMatchObject(volume);
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
   it("preserves full-weight alignment rate for top sending sources when combined volume exceeds MAX_SAFE_INTEGER", async () => {
     const sqlite = migratedDatabase();
     try {
@@ -979,6 +1026,7 @@ function snapshotRows(kind: SnapshotQueryKind): Record<string, unknown>[] {
           policy_domain: "mapped.example",
           message_count: 11,
           aligned_message_count: 8,
+          failed_message_weight: 3,
           report_count: 2,
         },
       ];
@@ -1013,6 +1061,7 @@ function snapshotRows(kind: SnapshotQueryKind): Record<string, unknown>[] {
           source_name: "mapped-source",
           message_count: 6,
           aligned_message_count: 5,
+          failed_message_weight: 1,
         },
       ];
     case "reportInclusion":

@@ -248,6 +248,45 @@ describe("failure-spike evaluator", () => {
     ).rejects.toThrow("crossed its tenant boundary");
   });
 
+  it.each([
+    { dkim: "pass", spf: "pass", failed: 0, evaluated: 1000, sources: [] },
+    { dkim: "none", spf: "softfail", failed: 0, evaluated: 0, sources: [] },
+    { dkim: "fAiL", spf: "FAIL", failed: 1000, evaluated: 1000, sources: ["192.0.2.11"] },
+    { dkim: "unknown", spf: "PaSs", failed: 0, evaluated: 1000, sources: [] },
+  ])(
+    "counts $dkim/$spf alongside unknown alignment without blaming the unknown source",
+    async ({ dkim, spf, failed, evaluated, sources }) => {
+      const sqlite = migratedDatabase();
+      try {
+        seedDmarcFailureSpike(sqlite, "tenant-a", "example.invalid", now);
+        sqlite.exec(
+          "UPDATE dmarc_row SET count = 1000, dkim_evaluated = 'temperror' WHERE id = 100",
+        );
+        sqlite
+          .prepare(
+            "UPDATE dmarc_row SET count = 1000, dkim_evaluated = ?, spf_evaluated = ? WHERE id = 101",
+          )
+          .run(dkim, spf);
+        const result = await createD1FailureSpikeProvider(sqliteTenantDatabase(sqlite)).load(
+          "tenant-a",
+          "example.invalid",
+          {
+            baselineStart: new Date("2026-08-01T00:00:00.000Z"),
+            comparisonStart: new Date(now.getTime() - 86_400_000),
+            comparisonEnd: now,
+          },
+        );
+        expect(result).toMatchObject({
+          comparison: { failedMessages: failed, evaluatedMessages: evaluated },
+          responsibleSources: sources,
+          reportInclusionMessageCounts: { unassessed: 16_000 },
+        });
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
   it("evaluates DMARC and TLS signals with bounded MX hosts when TLS-RPT MX cardinality exceeds 5,000", async () => {
     const sqlite = migratedDatabase();
     try {
