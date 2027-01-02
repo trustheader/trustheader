@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3.3](https://github.com/trustheader/trustheader/compare/v1.3.2...v1.3.3) (2027-01-02)
+
+
+### Miscellaneous
+
+* add LOOP.md with guarded-paths list ([#432](https://github.com/trustheader/trustheader/issues/432)) ([bf05a6d](https://github.com/trustheader/trustheader/commit/bf05a6df90ea3298b7928ce88cd2b1b109c9df37))
+* **ci:** retire the trigger-docs-sync workflow ([#457](https://github.com/trustheader/trustheader/issues/457)) ([a693f8d](https://github.com/trustheader/trustheader/commit/a693f8de5cd2aa72cc80744650c16ec1cd19cb0c))
+* **deps:** update dependency jose to v6.3.2 ([#460](https://github.com/trustheader/trustheader/issues/460)) ([be23d2c](https://github.com/trustheader/trustheader/commit/be23d2cc9544905b8aefeadf8ac75ce6d8f6f2d3))
+* **deps:** update dependency minimatch to v11.0.33 ([#448](https://github.com/trustheader/trustheader/issues/448)) ([176026c](https://github.com/trustheader/trustheader/commit/176026c1abf74dcc0fd83a745c3bb69c8294bd52))
+* **deps:** update dependency rknightion/.github to v1.71.0 ([#427](https://github.com/trustheader/trustheader/issues/427)) ([1dd0cf9](https://github.com/trustheader/trustheader/commit/1dd0cf9c7916b4bd144a22a9ba9fec656c6b77e2))
+* **deps:** update dependency rknightion/.github to v1.72.0 ([#431](https://github.com/trustheader/trustheader/issues/431)) ([686d79d](https://github.com/trustheader/trustheader/commit/686d79d437445d3b55c9320cb550c10e1a55d237))
+* **deps:** update dependency rknightion/.github to v1.72.1 ([#450](https://github.com/trustheader/trustheader/issues/450)) ([a0cc1d5](https://github.com/trustheader/trustheader/commit/a0cc1d566a7bb7b25c3f18ca26b6674d3b2d1f00))
+* **deps:** update dependency rknightion/.github to v1.72.2 ([#459](https://github.com/trustheader/trustheader/issues/459)) ([1dc9274](https://github.com/trustheader/trustheader/commit/1dc9274fd7e34f2a14c04ee989a60b3c222693ad))
+* **deps:** update dependency workerd to v1.20261229.1 ([#405](https://github.com/trustheader/trustheader/issues/405)) ([dadab72](https://github.com/trustheader/trustheader/commit/dadab720322e5d9d39cec55969c44b3060a6914c))
+* **vended:** sync from rknightion/.github main ([#455](https://github.com/trustheader/trustheader/issues/455)) ([a058c34](https://github.com/trustheader/trustheader/commit/a058c34a463c7dfc930fcf283ecc423e4c65d6ba))
+* **vended:** sync from rknightion/.github main ([#456](https://github.com/trustheader/trustheader/issues/456)) ([ea5d20e](https://github.com/trustheader/trustheader/commit/ea5d20e5985eb8610899509971f6c0580e3b8195))
+
 ## [1.3.2](https://github.com/trustheader/trustheader/compare/v1.3.1...v1.3.2) (2026-12-30)
 
 
